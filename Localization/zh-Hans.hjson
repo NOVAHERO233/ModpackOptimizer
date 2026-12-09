@@ -1,0 +1,177 @@
+Mods: {
+	ModpackOptimizer: {
+		Keybinds.TogglePerformanceHUD.DisplayName: 开关性能监控面板
+
+		Configs: {
+			OptimizerConfig: {
+				DisplayName: 整合包性能优化设置
+
+				Headers: {
+					RenderingAndLighting: 渲染与粒子裁剪
+					CPUAndMemory: CPU 与内存优化
+					MultiCoreAndModpack: 底层多核引擎与整合包渲染优化
+					Diagnostics: 诊断监控
+				}
+
+				EnableOffscreenLightingCulling: {
+					Label: 视野外光照剔除
+					Tooltip: 跳过视野范围外远处的 Lighting.AddLight 调用，大幅降低多模组弹幕/粒子光照开销。
+				}
+
+				EnableOffscreenDustCulling: {
+					Label: 视野外粒子剔除与软上限
+					Tooltip: 跳过屏幕外远处的粒子生成，并在粒子数超过软上限时自动加速消散并抽稀。
+				}
+
+				DustSoftCap: {
+					Label: 活跃粒子软上限
+					Tooltip: 当活跃粒子数超过该阈值时，加速视野外粒子消散并对新粒子进行抽稀。
+				}
+
+				EnableOffscreenGoreCulling: {
+					Label: 视野外残骸剔除
+					Tooltip: 跳过屏幕外远处的 Gore 残骸生成。
+				}
+
+				EnableRecipeFindThrottle: {
+					Label: 配方扫描节流与合并
+					Tooltip: 背包关闭时延迟执行 Recipe.FindRecipes，并合并同帧内重复的万级配方扫描。
+				}
+
+				EnableSmartGCPacing: {
+					Label: Boss 战智能 GC 调度
+					Tooltip: Boss 战期间启用 SustainedLowLatency 减少垃圾回收卡顿尖峰，战后自动回收。
+				}
+
+				BoostMainThreadPriority: {
+					Label: 提升进程与主线程优先级
+					Tooltip: 将泰拉瑞亚进程与主线程优先级提升为 High/AboveNormal，减少系统后台调度导致的单核卡顿。
+				}
+
+				ForceMultiCoreLightBlur: {
+					Label: 强制开启多核并行光照计算
+					Tooltip: 确保 ReLogic FastParallel 保持开启，让泰拉瑞亚光照模糊等并行任务充分调用多核 CPU。
+				}
+
+				CombatTextSoftCap: {
+					Label: 伤害飘字软上限
+					Tooltip: 限制同屏非暴击伤害数字数量，减少多模组高频弹幕下的高开销文字阴影绘制。
+				}
+
+				EnablePersistentParallelPool: {
+					Label: 常驻多线程无锁工作池 (FastParallel 底层替换)
+					Tooltip: 替换 ReLogic 默认每次分配 CountdownEvent 与 ThreadPool 的实现，改用 AboveNormal 优先级常驻微自旋线程池显著降低多核唤醒延迟与 GC。
+				}
+
+				EnableWorkStealingParallel: {
+					Label: 动态工作窃取多核负载均衡
+					Tooltip: 对光照扫描与模糊使用动态 Chunk 窃取分配，防止少数慢列拖慢整帧而其他 CPU 核心空转。
+				}
+
+				EnableRenderTargetThrottling: {
+					Label: 原版渲染目标智能缓存与状态泄漏修复
+					Tooltip: 修复 Main.RenderWalls 每帧新建 DepthStencilState 泄漏，并在镜头处于 200px 缓冲区内平滑移动时跳过冗余的背景/墙体/水体 RT 重绘。
+				}
+
+				EnableCalamityRenderFix: {
+					Label: 整合包空 RenderTarget 与全屏着色器消除
+					Tooltip: 自动跳过灾厄、Luminance、炼狱(Infernum)、猎神、星辰变、更好体验(ImproveGame)、SilkyUI 在无绘制对象/未打开界面时浪费的 1080p 离屏复制、清屏与模糊着色器。
+				}
+
+				MaxMiracleBlightShaderDraws: {
+					Label: 每帧 Miracle Blight 着色器 RT 上限
+					Tooltip: 限制灾厄奇迹瘟疫 (Miracle Blight) 每帧全屏离屏捕获次数，防止多体节蠕虫 Boss 战出现 20ms+ 的 DrawNPCs 掉帧尖峰（设为 0 则仅保留粒子/染色效果）。
+				}
+
+				EnableModpackMicroFixes: {
+					Label: 整合包稳定性与每帧 GC 底层修复
+					Tooltip: 修复 Nitrate 区块卸载迭代崩溃异常，消除灾厄与 WHummus 每刻每怪列表/数组分配，节流 Daybreak 高刷武器图标 RT 重绘并加速星海重平衡扫描。
+				}
+
+				ShowOptimizerHUD: {
+					Label: 显示性能监控面板
+					Tooltip: 显示实时 FPS、帧耗时拆解、GC 分配速率、线程数与拦截统计（也可按 F8 热键切换）。
+				}
+
+				LogPerfToClientLog: {
+					Label: 每 10 秒输出分段性能日志到 client.log
+					Tooltip: 局内每 10 秒向 client.log 记录一行 Update/Draw 各阶段耗时与内存分配诊断，方便精确定位耗时最高的具体环节。
+				}
+
+				EnablePartialFrameRenderCaching: {
+					// Label: Enable Partial Frame Render Caching
+					// Tooltip: ""
+				}
+
+				EnableZeroAllocEngineHooks: {
+					// Label: Enable Zero Alloc Engine Hooks
+					// Tooltip: ""
+				}
+
+				EnableChatTextOptimization: {
+					// Label: Enable Chat Text Optimization
+					// Tooltip: ""
+				}
+
+				EnableDeepPerModProfiling: {
+					// Label: Enable Deep Per Mod Profiling
+					// Tooltip: ""
+				}
+			}
+
+			ServerOptimizerConfig: {
+				DisplayName: 多人联机服务端优化设置
+
+				Headers: {
+					MultiplayerNetwork: 多人网络包裁剪与同步节流
+					ServerCPU: 服务端 CPU 与 GC 稳定性
+				}
+
+				EnableProjectileSyncOptimization: {
+					Label: 弹幕同步距离裁剪与防刷包节流
+					Tooltip: 仅向附近玩家同步常规弹幕更新，并限制每帧 netUpdate 刷包频率（不影响弹幕生成与销毁）。
+				}
+
+				ProjectileSyncRadiusPx: {
+					Label: 弹幕同步半径（像素）
+					Tooltip: 仅向该距离内的玩家发送常规弹幕位置更新（4800 像素 = 300 格）。
+				}
+
+				MinProjectileUpdateIntervalTicks: {
+					Label: 同弹幕最小同步间隔（刻）
+					Tooltip: 限制高频 netUpdate 弹幕的重复广播间隔（2 刻 = 最高 30Hz，减半联机带宽）。
+				}
+
+				EnableNpcSyncOptimization: {
+					Label: 敌怪同步距离裁剪与蠕虫体节节流
+					Tooltip: 对蠕虫 Boss 的体节/尾节降频同步，并对非 Boss 常规敌怪按距离分发送包。
+				}
+
+				NpcSyncRadiusPx: {
+					Label: 非 Boss 敌怪同步半径（像素）
+					Tooltip: 仅向该距离内的玩家同步普通敌怪状态（5600 像素 = 350 格）。
+				}
+
+				WormSegmentSyncIntervalTicks: {
+					Label: 蠕虫体节同步间隔（刻）
+					Tooltip: 蠕虫 Boss 身体/尾部未受击时的最小同步间隔（Boss 头部保持全速同步）。
+				}
+
+				EnableTileEntitySyncThrottle: {
+					Label: 功能方块实体同步节流
+					Tooltip: 抑制模组 TileEntity 机器高频重复广播 TileEntitySharing 网络包。
+				}
+
+				TileEntityMinIntervalTicks: {
+					Label: 同实体最小同步间隔（刻）
+					Tooltip: 同一 TileEntity 两次状态广播之间的最小间隔帧数。
+				}
+
+				EnableServerTickStability: {
+					Label: 服务端线程优先级与 Boss 战 GC 稳帧
+					Tooltip: 提升独立服务端主线程优先级、确保开启多核并行，并在 Boss 战期间启用低延迟 GC 防止跳帧。
+				}
+			}
+		}
+	}
+}

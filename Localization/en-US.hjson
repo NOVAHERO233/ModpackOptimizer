@@ -1,0 +1,177 @@
+Mods: {
+	ModpackOptimizer: {
+		Keybinds.TogglePerformanceHUD.DisplayName: Toggle Performance HUD
+
+		Configs: {
+			OptimizerConfig: {
+				DisplayName: Performance Optimizer Settings
+
+				Headers: {
+					RenderingAndLighting: Rendering & Particle Culling
+					CPUAndMemory: CPU & Memory Optimization
+					MultiCoreAndModpack: Low-Level Multi-Core & Modpack Render Fixes
+					Diagnostics: Diagnostics
+				}
+
+				EnableOffscreenLightingCulling: {
+					Label: Offscreen Lighting Culling
+					Tooltip: Skips Lighting.AddLight calls that occur far outside the visible screen area.
+				}
+
+				EnableOffscreenDustCulling: {
+					Label: Offscreen Dust Culling & Soft Cap
+					Tooltip: Skips spawning decorative dusts far offscreen and thins excessive dusts above the soft cap.
+				}
+
+				DustSoftCap: {
+					Label: Active Dust Soft Cap
+					Tooltip: Active dust threshold above which offscreen dusts fade faster and excess spawns are thinned.
+				}
+
+				EnableOffscreenGoreCulling: {
+					Label: Offscreen Gore Culling
+					Tooltip: Skips spawning gore particles far outside the visible screen area.
+				}
+
+				EnableRecipeFindThrottle: {
+					Label: Recipe Scan Throttling
+					Tooltip: Defers Recipe.FindRecipes when inventory is closed and deduplicates same-tick scans across large modpacks.
+				}
+
+				EnableSmartGCPacing: {
+					Label: Smart Boss-Fight GC Pacing
+					Tooltip: Uses SustainedLowLatency GC during active boss fights and cleans up afterward to reduce frame-time spikes.
+				}
+
+				BoostMainThreadPriority: {
+					Label: Boost Process & Main Thread Priority
+					Tooltip: Elevates Terraria's process and main thread priority to reduce Windows background scheduling stutter.
+				}
+
+				ForceMultiCoreLightBlur: {
+					Label: Force Multi-Core Lighting Parallelism
+					Tooltip: Ensures ReLogic FastParallel stays enabled so Terraria's lighting blur uses all CPU cores.
+				}
+
+				CombatTextSoftCap: {
+					Label: Combat Text Soft Cap
+					Tooltip: Limits simultaneous non-critical damage numbers to reduce expensive text shadow rendering during AoE spam.
+				}
+
+				EnablePersistentParallelPool: {
+					Label: Persistent Multi-Core Worker Pool
+					Tooltip: Replaces ReLogic FastParallel ThreadPool/CountdownEvent allocations with dedicated AboveNormal spin-wait worker threads.
+				}
+
+				EnableWorkStealingParallel: {
+					Label: Dynamic Work-Stealing Load Balancing
+					Tooltip: Dynamically balances lighting scan and blur work across all CPU cores so faster cores never wait idle on slower columns.
+				}
+
+				EnableRenderTargetThrottling: {
+					Label: Smart Engine RenderTarget Caching
+					Tooltip: Fixes Main.RenderWalls DepthStencilState leak and skips redundant background, wall, and water RT redraws inside overscan bounds.
+				}
+
+				EnableCalamityRenderFix: {
+					Label: Modpack Empty RT & Shader Pass Elimination
+					Tooltip: Skips empty/idle RT swaps, copies & shaders in CalamityMod, Luminance, InfernumMode, CalamityHunt, CatalystMod, ImproveGame, and SilkyUI.
+				}
+
+				MaxMiracleBlightShaderDraws: {
+					Label: Max Miracle Blight Shader RTs Per Frame
+					Tooltip: Caps full-screen RenderTarget shader captures per frame for Calamity's Miracle Blight debuff (prevents 20+ms DrawNPCs spikes on worm bosses; 0 = use tint only).
+				}
+
+				EnableModpackMicroFixes: {
+					Label: Modpack Stability & GC Micro-Optimizations
+					Tooltip: Fixes Nitrate ChunkCollection crashes, eliminates Calamity/WHummus per-tick List/array allocations, throttles Daybreak high-FPS item RT redraws, and optimizes HomewardRagnarok.
+				}
+
+				ShowOptimizerHUD: {
+					Label: Show Performance HUD
+					Tooltip: Displays FPS, entity counts, memory usage, and culled call totals (can also toggle with F8).
+				}
+
+				LogPerfToClientLog: {
+					Label: Log Frame Breakdown to client.log (10s)
+					Tooltip: Writes a compact 1-line Update/Draw/GC breakdown every 10 seconds to client.log for diagnosing modpack bottlenecks.
+				}
+
+				EnablePartialFrameRenderCaching: {
+					Label: Enable Partial Frame Render Caching
+					Tooltip: ""
+				}
+
+				EnableZeroAllocEngineHooks: {
+					Label: Enable Zero Alloc Engine Hooks
+					Tooltip: ""
+				}
+
+				EnableChatTextOptimization: {
+					Label: Enable Chat Text Optimization
+					Tooltip: ""
+				}
+
+				EnableDeepPerModProfiling: {
+					Label: Enable Deep Per Mod Profiling
+					Tooltip: ""
+				}
+			}
+
+			ServerOptimizerConfig: {
+				DisplayName: Multiplayer Server Optimization Settings
+
+				Headers: {
+					MultiplayerNetwork: Multiplayer Network & Sync Optimization
+					ServerCPU: Dedicated Server CPU & GC Stability
+				}
+
+				EnableProjectileSyncOptimization: {
+					Label: Projectile Sync Distance Culling & Rate Limit
+					Tooltip: Sends ongoing projectile updates only to nearby clients and throttles 60Hz netUpdate spam without delaying spawns or kills.
+				}
+
+				ProjectileSyncRadiusPx: {
+					Label: Projectile Sync Radius (Pixels)
+					Tooltip: Maximum distance from a projectile to receive ongoing sync updates (4800px = 300 tiles).
+				}
+
+				MinProjectileUpdateIntervalTicks: {
+					Label: Min Ticks Between Projectile Updates
+					Tooltip: Minimum ticks between repeat SyncProjectile broadcasts for the same projectile (2 = max 30Hz instead of 60Hz).
+				}
+
+				EnableNpcSyncOptimization: {
+					Label: NPC Sync Distance Culling & Worm Segment Throttle
+					Tooltip: Throttles secondary worm boss segments and sends non-boss enemy updates only to nearby clients.
+				}
+
+				NpcSyncRadiusPx: {
+					Label: Non-Boss NPC Sync Radius (Pixels)
+					Tooltip: Maximum distance for non-boss, non-town enemy sync updates (5600px = 350 tiles).
+				}
+
+				WormSegmentSyncIntervalTicks: {
+					Label: Worm Body/Tail Sync Interval (Ticks)
+					Tooltip: Minimum ticks between SyncNPC broadcasts for non-hit worm body/tail segments (boss heads remain full rate).
+				}
+
+				EnableTileEntitySyncThrottle: {
+					Label: TileEntity Sync Throttle
+					Tooltip: Prevents modded TileEntities from flooding TileEntitySharing packets every few ticks.
+				}
+
+				TileEntityMinIntervalTicks: {
+					Label: Min Ticks Between TileEntity Syncs
+					Tooltip: Minimum ticks between repeat TileEntitySharing broadcasts for the same TileEntity.
+				}
+
+				EnableServerTickStability: {
+					Label: Dedicated Server Priority & GC Stability
+					Tooltip: Elevates server thread priority, enables multi-core FastParallel, and applies SustainedLowLatency GC during boss fights.
+				}
+			}
+		}
+	}
+}
