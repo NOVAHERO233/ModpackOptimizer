@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="D:\SteamLibrary\steamapps\common\tModLoader\tMLMod.targets" />
+  <PropertyGroup>
+  </PropertyGroup>
+</Project>

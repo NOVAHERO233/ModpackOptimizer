@@ -1,0 +1,6 @@
+displayName = [c/66ffcc:Modpack Performance Optimizer]
+author = NOVAHERO233
+version = 1.0.0
+side = Both
+sortAfter = SOTS, CalamityMod, ThoriumMod, ContinentOfJourney, RagnarokMod, HomewardRagnarok, ThoriumRework, WHummusMultiModBalancing, Luminance, CalamityHunt, CatalystMod, SilkyUIFramework, Nitrate, HighFPSSupport, InfernumMode, Daybreak, ImproveGame, NoxusBoss, InnoVault, CalamityOverhaul
+buildIgnore = *.tmod, .git\*, .gitignore, README.md, bin\*, obj\*, .vs\*
