@@ -33,11 +33,6 @@ Mods: {
 					Tooltip: 跳过屏幕外远处的 Gore 残骸生成。
 				}
 
-				EnableRecipeFindThrottle: {
-					Label: 配方扫描节流与合并
-					Tooltip: 背包关闭时延迟执行 Recipe.FindRecipes，并合并同帧内重复的万级配方扫描。
-				}
-
 				EnableSmartGCPacing: {
 					Label: Boss 战智能 GC 调度
 					Tooltip: Boss 战期间启用 SustainedLowLatency 减少垃圾回收卡顿尖峰，战后自动回收。
@@ -69,13 +64,13 @@ Mods: {
 				}
 
 				EnableRenderTargetThrottling: {
-					Label: 原版渲染目标智能缓存与状态泄漏修复
-					Tooltip: 修复 Main.RenderWalls 每帧新建 DepthStencilState 泄漏，并在镜头处于 200px 缓冲区内平滑移动时跳过冗余的背景/墙体/水体 RT 重绘。
+					Label: 原版渲染目标节流缓存（可选）
+					Tooltip: 在镜头位于 200px 缓冲区内时跳过部分物块/墙体/水体 RT 重绘；默认关闭以保证魔杖建房/爆破即时刷新（DepthStencilState 泄漏修复始终生效）。
 				}
 
 				EnableCalamityRenderFix: {
-					Label: 整合包空 RenderTarget 与全屏着色器消除
-					Tooltip: 自动跳过灾厄、Luminance、炼狱(Infernum)、猎神、星辰变、更好体验(ImproveGame)、SilkyUI 在无绘制对象/未打开界面时浪费的 1080p 离屏复制、清屏与模糊着色器。
+					Label: 整合包空 RenderTarget 与着色器消除
+					Tooltip: 自动跳过灾厄、Luminance、炼狱(Infernum)、猎神、星辰变在无绘制对象时浪费的离屏复制、清屏与着色器（不触碰任何 UI 框架与联机玩法逻辑）。
 				}
 
 				MaxMiracleBlightShaderDraws: {
@@ -84,8 +79,8 @@ Mods: {
 				}
 
 				EnableModpackMicroFixes: {
-					Label: 整合包稳定性与每帧 GC 底层修复
-					Tooltip: 修复 Nitrate 区块卸载迭代崩溃异常，消除灾厄与 WHummus 每刻每怪列表/数组分配，节流 Daybreak 高刷武器图标 RT 重绘并加速星海重平衡扫描。
+					Label: 客户端渲染稳定与零分配微优化
+					Tooltip: 修复 Nitrate 区块卸载异常、缓存 SOTS 发光墙体贴图、节流 Daybreak 图标 RT 重绘并跳过空闲视觉叠加层（纯客户端渲染，不修改任何玩法/AI/物品逻辑）。
 				}
 
 				ShowOptimizerHUD: {
@@ -95,81 +90,27 @@ Mods: {
 
 				LogPerfToClientLog: {
 					Label: 每 10 秒输出分段性能日志到 client.log
-					Tooltip: 局内每 10 秒向 client.log 记录一行 Update/Draw 各阶段耗时与内存分配诊断，方便精确定位耗时最高的具体环节。
+					Tooltip: 局内每 10 秒向 client.log 记录一行 Update/Draw 各阶段耗时与内存分配诊断（默认关闭，排查卡顿时可开启）。
 				}
 
 				EnablePartialFrameRenderCaching: {
-					// Label: Enable Partial Frame Render Caching
-					// Tooltip: ""
+					Label: 高刷插值帧渲染缓存
+					Tooltip: 在高帧率插值帧（未推进逻辑刻）上跳过重复的物块/墙体/光照/小地图重算，画面 100% 一致。
 				}
 
 				EnableZeroAllocEngineHooks: {
-					// Label: Enable Zero Alloc Engine Hooks
-					// Tooltip: ""
+					Label: 底层零分配引擎与资源路径缓存
+					Tooltip: 缓存 ModContent.SplitName / AssetPathHelper.CleanPath，并消除光照与玩家渲染中的每帧 LINQ 分配。
 				}
 
 				EnableChatTextOptimization: {
-					// Label: Enable Chat Text Optimization
-					// Tooltip: ""
+					Label: 文本与提示框渲染缓存
+					Tooltip: 消除原版 ChatManager 普通文本的 Regex 内存分配，所有自定义模组富文本标签原样透传。
 				}
 
 				EnableDeepPerModProfiling: {
-					// Label: Enable Deep Per Mod Profiling
-					// Tooltip: ""
-				}
-			}
-
-			ServerOptimizerConfig: {
-				DisplayName: 多人联机服务端优化设置
-
-				Headers: {
-					MultiplayerNetwork: 多人网络包裁剪与同步节流
-					ServerCPU: 服务端 CPU 与 GC 稳定性
-				}
-
-				EnableProjectileSyncOptimization: {
-					Label: 弹幕同步距离裁剪与防刷包节流
-					Tooltip: 仅向附近玩家同步常规弹幕更新，并限制每帧 netUpdate 刷包频率（不影响弹幕生成与销毁）。
-				}
-
-				ProjectileSyncRadiusPx: {
-					Label: 弹幕同步半径（像素）
-					Tooltip: 仅向该距离内的玩家发送常规弹幕位置更新（4800 像素 = 300 格）。
-				}
-
-				MinProjectileUpdateIntervalTicks: {
-					Label: 同弹幕最小同步间隔（刻）
-					Tooltip: 限制高频 netUpdate 弹幕的重复广播间隔（2 刻 = 最高 30Hz，减半联机带宽）。
-				}
-
-				EnableNpcSyncOptimization: {
-					Label: 敌怪同步距离裁剪与蠕虫体节节流
-					Tooltip: 对蠕虫 Boss 的体节/尾节降频同步，并对非 Boss 常规敌怪按距离分发送包。
-				}
-
-				NpcSyncRadiusPx: {
-					Label: 非 Boss 敌怪同步半径（像素）
-					Tooltip: 仅向该距离内的玩家同步普通敌怪状态（5600 像素 = 350 格）。
-				}
-
-				WormSegmentSyncIntervalTicks: {
-					Label: 蠕虫体节同步间隔（刻）
-					Tooltip: 蠕虫 Boss 身体/尾部未受击时的最小同步间隔（Boss 头部保持全速同步）。
-				}
-
-				EnableTileEntitySyncThrottle: {
-					Label: 功能方块实体同步节流
-					Tooltip: 抑制模组 TileEntity 机器高频重复广播 TileEntitySharing 网络包。
-				}
-
-				TileEntityMinIntervalTicks: {
-					Label: 同实体最小同步间隔（刻）
-					Tooltip: 同一 TileEntity 两次状态广播之间的最小间隔帧数。
-				}
-
-				EnableServerTickStability: {
-					Label: 服务端线程优先级与 Boss 战 GC 稳帧
-					Tooltip: 提升独立服务端主线程优先级、确保开启多核并行，并在 Boss 战期间启用低延迟 GC 防止跳帧。
+					Label: 深度按模组耗时分析（仅调试用）
+					Tooltip: 开启性能日志时按模组拆分 Update/Draw 耗时（需要重载模组）。
 				}
 			}
 		}

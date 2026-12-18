@@ -33,11 +33,6 @@ Mods: {
 					Tooltip: Skips spawning gore particles far outside the visible screen area.
 				}
 
-				EnableRecipeFindThrottle: {
-					Label: Recipe Scan Throttling
-					Tooltip: Defers Recipe.FindRecipes when inventory is closed and deduplicates same-tick scans across large modpacks.
-				}
-
 				EnableSmartGCPacing: {
 					Label: Smart Boss-Fight GC Pacing
 					Tooltip: Uses SustainedLowLatency GC during active boss fights and cleans up afterward to reduce frame-time spikes.
@@ -69,13 +64,13 @@ Mods: {
 				}
 
 				EnableRenderTargetThrottling: {
-					Label: Smart Engine RenderTarget Caching
-					Tooltip: Fixes Main.RenderWalls DepthStencilState leak and skips redundant background, wall, and water RT redraws inside overscan bounds.
+					Label: Engine RenderTarget Throttling (Optional)
+					Tooltip: Skips redundant tile, wall, background, and water RT redraws when the camera stays inside overscan padding. Disabled by default for immediate visual feedback when using building/mining wands.
 				}
 
 				EnableCalamityRenderFix: {
 					Label: Modpack Empty RT & Shader Pass Elimination
-					Tooltip: Skips empty/idle RT swaps, copies & shaders in CalamityMod, Luminance, InfernumMode, CalamityHunt, CatalystMod, ImproveGame, and SilkyUI.
+					Tooltip: Skips empty/idle RT swaps, copies & shaders in CalamityMod, Luminance, InfernumMode, CalamityHunt, and CatalystMod without touching UI or gameplay logic.
 				}
 
 				MaxMiracleBlightShaderDraws: {
@@ -84,8 +79,8 @@ Mods: {
 				}
 
 				EnableModpackMicroFixes: {
-					Label: Modpack Stability & GC Micro-Optimizations
-					Tooltip: Fixes Nitrate ChunkCollection crashes, eliminates Calamity/WHummus per-tick List/array allocations, throttles Daybreak high-FPS item RT redraws, and optimizes HomewardRagnarok.
+					Label: Client Render Stability & GC Micro-Optimizations
+					Tooltip: Fixes Nitrate ChunkCollection crashes, caches SOTS wall glow assets, throttles Daybreak high-FPS item RT redraws, and skips idle client-side visual overlays.
 				}
 
 				ShowOptimizerHUD: {
@@ -99,77 +94,23 @@ Mods: {
 				}
 
 				EnablePartialFrameRenderCaching: {
-					Label: Enable Partial Frame Render Caching
-					Tooltip: ""
+					Label: High-FPS Partial Frame Render Caching
+					Tooltip: Skips redundant tile/wall/lighting/minimap rebuilds on interpolated frames where no game tick occurred (100% visually identical).
 				}
 
 				EnableZeroAllocEngineHooks: {
-					Label: Enable Zero Alloc Engine Hooks
-					Tooltip: ""
+					Label: Zero-Alloc Engine & Asset Path Caching
+					Tooltip: Caches ModContent.SplitName / AssetPathHelper.CleanPath and eliminates per-frame lighting and player-render LINQ allocations.
 				}
 
 				EnableChatTextOptimization: {
-					Label: Enable Chat Text Optimization
-					Tooltip: ""
+					Label: Chat & Tooltip Text Caching
+					Tooltip: Eliminates vanilla ChatManager Regex allocations for plain text while passing custom mod chat tags through untouched.
 				}
 
 				EnableDeepPerModProfiling: {
-					Label: Enable Deep Per Mod Profiling
-					Tooltip: ""
-				}
-			}
-
-			ServerOptimizerConfig: {
-				DisplayName: Multiplayer Server Optimization Settings
-
-				Headers: {
-					MultiplayerNetwork: Multiplayer Network & Sync Optimization
-					ServerCPU: Dedicated Server CPU & GC Stability
-				}
-
-				EnableProjectileSyncOptimization: {
-					Label: Projectile Sync Distance Culling & Rate Limit
-					Tooltip: Sends ongoing projectile updates only to nearby clients and throttles 60Hz netUpdate spam without delaying spawns or kills.
-				}
-
-				ProjectileSyncRadiusPx: {
-					Label: Projectile Sync Radius (Pixels)
-					Tooltip: Maximum distance from a projectile to receive ongoing sync updates (4800px = 300 tiles).
-				}
-
-				MinProjectileUpdateIntervalTicks: {
-					Label: Min Ticks Between Projectile Updates
-					Tooltip: Minimum ticks between repeat SyncProjectile broadcasts for the same projectile (2 = max 30Hz instead of 60Hz).
-				}
-
-				EnableNpcSyncOptimization: {
-					Label: NPC Sync Distance Culling & Worm Segment Throttle
-					Tooltip: Throttles secondary worm boss segments and sends non-boss enemy updates only to nearby clients.
-				}
-
-				NpcSyncRadiusPx: {
-					Label: Non-Boss NPC Sync Radius (Pixels)
-					Tooltip: Maximum distance for non-boss, non-town enemy sync updates (5600px = 350 tiles).
-				}
-
-				WormSegmentSyncIntervalTicks: {
-					Label: Worm Body/Tail Sync Interval (Ticks)
-					Tooltip: Minimum ticks between SyncNPC broadcasts for non-hit worm body/tail segments (boss heads remain full rate).
-				}
-
-				EnableTileEntitySyncThrottle: {
-					Label: TileEntity Sync Throttle
-					Tooltip: Prevents modded TileEntities from flooding TileEntitySharing packets every few ticks.
-				}
-
-				TileEntityMinIntervalTicks: {
-					Label: Min Ticks Between TileEntity Syncs
-					Tooltip: Minimum ticks between repeat TileEntitySharing broadcasts for the same TileEntity.
-				}
-
-				EnableServerTickStability: {
-					Label: Dedicated Server Priority & GC Stability
-					Tooltip: Elevates server thread priority, enables multi-core FastParallel, and applies SustainedLowLatency GC during boss fights.
+					Label: Deep Per-Mod Profiling (Debug Only)
+					Tooltip: Enables detailed per-mod Update/Draw attribution in client.log when logging is enabled (requires reload).
 				}
 			}
 		}
