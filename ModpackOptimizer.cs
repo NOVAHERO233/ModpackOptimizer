@@ -8,12 +8,14 @@ namespace ModpackOptimizer
 
         public override void Load()
         {
-            ToggleHudKeybind = KeybindLoader.RegisterKeybind(this, "TogglePerformanceHUD", "F8");
+            if (!Terraria.Main.dedServ)
+                ToggleHudKeybind = KeybindLoader.RegisterKeybind(this, "TogglePerformanceHUD", "F8");
         }
 
         public override void Unload()
         {
             ToggleHudKeybind = null;
+            OptimizerConfig.ClearInstance();
         }
     }
 }

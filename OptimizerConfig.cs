@@ -14,6 +14,11 @@ namespace ModpackOptimizer
             Instance = this;
         }
 
+        internal static void ClearInstance()
+        {
+            Instance = null;
+        }
+
         [Header("RenderingAndLighting")]
         [DefaultValue(true)]
         public bool EnableOffscreenLightingCulling { get; set; } = true;
@@ -30,9 +35,6 @@ namespace ModpackOptimizer
         public bool EnableOffscreenGoreCulling { get; set; } = true;
 
         [Header("CPUAndMemory")]
-        [DefaultValue(true)]
-        public bool EnableRecipeFindThrottle { get; set; } = true;
-
         [DefaultValue(true)]
         public bool EnableSmartGCPacing { get; set; } = true;
 
@@ -54,8 +56,8 @@ namespace ModpackOptimizer
         [DefaultValue(true)]
         public bool EnableWorkStealingParallel { get; set; } = true;
 
-        [DefaultValue(true)]
-        public bool EnableRenderTargetThrottling { get; set; } = true;
+        [DefaultValue(false)]
+        public bool EnableRenderTargetThrottling { get; set; } = false;
 
         [DefaultValue(true)]
         public bool EnablePartialFrameRenderCaching { get; set; } = true;
@@ -81,8 +83,9 @@ namespace ModpackOptimizer
         [DefaultValue(false)]
         public bool ShowOptimizerHUD { get; set; } = false;
 
-        [DefaultValue(true)]
-        public bool LogPerfToClientLog { get; set; } = true;
+        [ReloadRequired]
+        [DefaultValue(false)]
+        public bool LogPerfToClientLog { get; set; } = false;
 
         [ReloadRequired]
         [DefaultValue(false)]
