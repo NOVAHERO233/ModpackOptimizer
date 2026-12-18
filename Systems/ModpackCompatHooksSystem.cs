@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Threading;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -18,6 +19,7 @@ using Terraria.Graphics.Effects;
 using Terraria.Graphics.Light;
 using Terraria.ID;
 using Terraria.ModLoader;
+using Terraria.UI;
 
 namespace ModpackOptimizer.Systems
 {
@@ -110,10 +112,8 @@ namespace ModpackOptimizer.Systems
         private static int _catalystParticlePlayerIdx = -1;
         private static Func<ModPlayer, ICollection> _getCatalystFoamList;
 
-        // SilkyUIFramework
-        private static int _silkyBlurCooldown;
-        private static Func<RenderTarget2D> _getSilkyBlurRT;
-        private static uint _lastSilkyBlurTick = uint.MaxValue;
+        // fgpt HitboxDrawingSystem
+        private static Func<bool> _isFgptAnyHitboxEnabled;
 
         // Calamity MultiVariantWall O(1) lookup
         private delegate void OrigCalMultiVariantWall(object self, Tile tile, ref Rectangle drawRect);
@@ -130,11 +130,8 @@ namespace ModpackOptimizer.Systems
         private static Type _sizeScalingType;
         private static bool[] _sizeScalingProjLookup;
         private static bool _sizeScalingLookupBuilt;
-        private static ModProjectile _cachedGelGlovePro;
-        private static bool _gelGloveLookupDone;
 
         // Tracked projectile IDs & per-tick presence bitmasks
-        internal const int TrackWrapProj = 1 << 0;
         internal const int TrackDarkSludge = 1 << 1;
         internal const int TrackStellarBlackHole = 1 << 2;
         internal const int TrackCatalystRocks = 1 << 3;
@@ -142,18 +139,15 @@ namespace ModpackOptimizer.Systems
         internal const int TrackInfernumPulseRing = 1 << 5;
         internal const int TrackInfernumCull = 1 << 6;
         internal const int TrackInfernumSpecialized = 1 << 7;
-        internal const int TrackViridVanguard = 1 << 8;
         internal const int TrackCatalystPostDrawPlr = 1 << 9;
         internal const int TrackRagnarokWorm = 1 << 10;
         internal const int TrackInfernumAboveWater = 1 << 11;
 
-        internal static int WrapProjType = -1;
         internal static int DarkSludgeType = -1;
         internal static int StellarBlackHoleType = -1;
         internal static int CatalystRocksType = -1;
         internal static int CatalystNebulaSpearType = -1;
         internal static int CatalystNovaBeamType = -1;
-        internal static int ViridVanguardBladeType = -1;
         internal static int RagnarokScourgesWormType = -1;
         internal static int[] CatalystPostDrawFlamethrowerTypes = Array.Empty<int>();
 
@@ -215,13 +209,6 @@ namespace ModpackOptimizer.Systems
         private static readonly Vector2[] _cojOuterStarDirs = BuildCircleVectors(20, 1f);
         private static readonly float[] _cojOuterStarAngles = BuildCircleAngles(20);
 
-        // ImproveGame RenderTargetContentSystem zero-alloc cache
-        private delegate void OrigImproveRtNewDrawFrame(object self, On_TimeLogger.orig_NewDrawFrame orig);
-        private static Func<int> _getImproveUiThemeType;
-        private static Func<int> _getImproveItemSlotTheme;
-        private static Func<bool> _getImproveItemSlotReady;
-        private static Func<List<ARenderTargetContentByRequest>> _getImproveStackTargets;
-
         // fgpt KeyNotFoundException guard
         private delegate void OrigModSystemPostUpdateInput(ModSystem self);
         private static Func<bool> _getInfernumShadowProjsExist;
@@ -240,34 +227,11 @@ namespace ModpackOptimizer.Systems
         private static int _calPhotovisceratorId = -1;
         private static Texture2D _calPlaguebringerTex;
         private static Func<ModPlayer, bool> _getCalPlaguebringerCarapace;
-        private static Func<ModPlayer, IList> _getCalDodgeEffects;
-        private static Func<ModPlayer, int> _getCalDemonAltarCooldown;
         private delegate bool CalModifyDrawInfoDelegate(ModPlayer self, ref PlayerDrawSet drawInfo);
 
         // Catalyst PostDrawPlayers particles
         private static Func<ICollection> _getCatalystPostDrawParticles;
 
-        // ImproveGame PlayerUpdater & InfoAccessory zero-alloc caches
-        private static Action<ModPlayer> _improveFastUpdateHasItemLists;
-        private static Func<bool> _getImproveSuperVaultEnabled;
-        private static int _improveDataPlayerIdx = -1;
-        private static Func<ModPlayer, Item[]> _getImproveSuperVaultItems;
-
-        // ThoriumMod BirdFeeder zero-alloc cache
-        private static Func<ICollection<int>> _getThoriumBirdFeederItems;
-        private static Func<ICollection<int>> _getThoriumBirdFeederTEs;
-        private static HashSet<int> _cachedThoriumBirdFeederItems;
-        private static HashSet<int> _cachedThoriumBirdFeederTEs;
-
-        // ImproveGame blur & Daybreak item pre-renderer caches
-        private static Func<bool> _getImproveBlurAvailable;
-        private static Func<bool> _getImproveSingleBlur;
-        private static Func<RenderTarget2D> _getImproveBlurRT;
-        private static Action _callImproveWatchRT;
-        private static Action<RenderTarget2D> _callImproveMakeKawaseWithRT;
-        private static bool _improveCapturedThisFrame;
-        private static int _improveBlurCooldown;
-        private static uint _lastImproveBlurTick = uint.MaxValue;
         private static uint _lastItemPreRenderTick = uint.MaxValue;
 
         // Calamity LoopingTextureForeground & TilePingerSystem caches
@@ -308,75 +272,58 @@ namespace ModpackOptimizer.Systems
             _miracleBlightRtDrawsThisFrame = 0;
         }
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Load()
         {
             ActiveHooksCount = 0;
+        }
 
-            if (!Main.dedServ)
-            {
-                if (ModLoader.TryGetMod("CalamityMod", out Mod calamity))
-                    TryHookCalamityRenderSystems(calamity);
+        private static void InstallClientRenderHooks()
+        {
+            // Pure client-side rendering, empty RenderTarget elimination, and stability micro-fixes only.
+            // Installed in PostSetupContent() so all mods have finished autoloading without needing sortAfter.
+            // Gameplay/AI/inventory/UI-layer hooks (SilkyUIFramework, ImproveGame, CalamityCommon,
+            // InfernumCommon, SotsCommon, ThoriumCommon, WHummusCommon, HomewardWrapDetection)
+            // are intentionally excluded to guarantee 100% multiplayer & UI compatibility.
+            if (ModLoader.TryGetMod("CalamityMod", out Mod calamity))
+                TryHookCalamityRenderSystems(calamity);
 
-                if (ModLoader.TryGetMod("Luminance", out Mod luminance))
-                    TryHookLuminanceRenderSystems(luminance.Code);
+            if (ModLoader.TryGetMod("Luminance", out Mod luminance))
+                TryHookLuminanceRenderSystems(luminance.Code);
 
-                if (ModLoader.TryGetMod("InfernumMode", out Mod infernum))
-                    TryHookInfernumRenderSystems(infernum);
+            if (ModLoader.TryGetMod("InfernumMode", out Mod infernum))
+                TryHookInfernumRenderSystems(infernum);
 
-                if (ModLoader.TryGetMod("CalamityHunt", out Mod hunt))
-                    TryHookCalamityHuntRenderSystems(hunt);
+            if (ModLoader.TryGetMod("CalamityHunt", out Mod hunt))
+                TryHookCalamityHuntRenderSystems(hunt);
 
-                if (ModLoader.TryGetMod("CatalystMod", out Mod catalyst))
-                    TryHookCatalystRenderSystems(catalyst);
+            if (ModLoader.TryGetMod("CatalystMod", out Mod catalyst))
+                TryHookCatalystRenderSystems(catalyst);
 
-                if (ModLoader.TryGetMod("SilkyUIFramework", out Mod silky))
-                    TryHookSilkyUIRenderSystems(silky.Code);
+            if (ModLoader.TryGetMod("Daybreak", out Mod daybreak))
+                TryHookDaybreakRenderSystems(daybreak.Code);
 
-                if (ModLoader.TryGetMod("ImproveGame", out Mod improveGame))
-                    TryHookImproveGameRenderSystems(improveGame);
+            if (ModLoader.TryGetMod("Nitrate", out Mod nitrate))
+                TryHookNitrateFixes(nitrate.Code);
 
-                if (ModLoader.TryGetMod("Daybreak", out Mod daybreak))
-                    TryHookDaybreakRenderSystems(daybreak.Code);
+            if (ModLoader.TryGetMod("WHummusMultiModBalancing", out Mod whummus))
+                TryHookWHummusClient(whummus.Code);
 
-                if (ModLoader.TryGetMod("Nitrate", out Mod nitrate))
-                    TryHookNitrateFixes(nitrate.Code);
+            if (ModLoader.TryGetMod("NoxusBoss", out Mod noxus))
+                TryHookNoxusBossRenderSystems(noxus);
 
-                if (ModLoader.TryGetMod("WHummusMultiModBalancing", out Mod whummus))
-                    TryHookWHummusClient(whummus.Code);
+            if (ModLoader.TryGetMod("RagnarokMod", out Mod ragnarok))
+                TryHookRagnarokRenderSystems(ragnarok);
 
-                if (ModLoader.TryGetMod("NoxusBoss", out Mod noxus))
-                    TryHookNoxusBossRenderSystems(noxus);
+            if (ModLoader.TryGetMod("ContinentOfJourney", out Mod cojClient))
+                TryHookContinentOfJourneyWeather(cojClient);
 
-                if (ModLoader.TryGetMod("RagnarokMod", out Mod ragnarok))
-                    TryHookRagnarokRenderSystems(ragnarok);
+            if (ModLoader.TryGetMod("fgpt", out Mod fgpt))
+                TryHookFgptInputFix(fgpt.Code);
 
-                if (ModLoader.TryGetMod("ContinentOfJourney", out Mod cojClient))
-                    TryHookContinentOfJourneyWeather(cojClient);
-
-                if (ModLoader.TryGetMod("fgpt", out Mod fgpt))
-                    TryHookFgptInputFix(fgpt.Code);
-
-                if (ModLoader.TryGetMod("SOTS", out Mod sots))
-                    TryHookSotsWallDraws(sots.Code);
-            }
-
-            if (ModLoader.TryGetMod("CalamityMod", out Mod calCommon))
-                TryHookCalamityCommon(calCommon);
-
-            if (ModLoader.TryGetMod("ImproveGame", out Mod impCommon))
-                TryHookImproveGameCommon(impCommon);
-
-            if (ModLoader.TryGetMod("ThoriumMod", out Mod thoriumCommon))
-                TryHookThoriumCommon(thoriumCommon.Code);
-
-            if (ModLoader.TryGetMod("WHummusMultiModBalancing", out Mod whummusCommon))
-                TryHookWHummusCommon(whummusCommon.Code);
-
-            if (ModLoader.TryGetMod("HomewardRagnarok", out Mod hr) &&
-                ModLoader.TryGetMod("ContinentOfJourney", out Mod coj))
-            {
-                TryHookHomewardWrapDetection(hr.Code, coj);
-            }
+            if (ModLoader.TryGetMod("SOTS", out Mod sots))
+                TryHookSotsWallDraws(sots.Code);
         }
 
         public override void Unload()
@@ -450,36 +397,15 @@ namespace ModpackOptimizer.Systems
             _calPhotovisceratorId = -1;
             _calPlaguebringerTex = null;
             _getCalPlaguebringerCarapace = null;
-            _getCalDodgeEffects = null;
-            _getCalDemonAltarCooldown = null;
 
             _getCatalystPostDrawParticles = null;
             CatalystPostDrawFlamethrowerTypes = Array.Empty<int>();
 
-            _improveFastUpdateHasItemLists = null;
-            _getImproveSuperVaultEnabled = null;
-            _improveDataPlayerIdx = -1;
-            _getImproveSuperVaultItems = null;
-
-            _getThoriumBirdFeederItems = null;
-            _getThoriumBirdFeederTEs = null;
-            _cachedThoriumBirdFeederItems = null;
-            _cachedThoriumBirdFeederTEs = null;
-
-            ViridVanguardBladeType = -1;
             RagnarokScourgesWormType = -1;
 
             _nitrateSafeRemoveChunks = null;
             _nitrateRemoveKeysBuffer.Clear();
 
-            _getImproveBlurAvailable = null;
-            _getImproveSingleBlur = null;
-            _getImproveBlurRT = null;
-            _callImproveWatchRT = null;
-            _callImproveMakeKawaseWithRT = null;
-            _improveCapturedThisFrame = false;
-            _improveBlurCooldown = 0;
-            _lastImproveBlurTick = uint.MaxValue;
             _lastItemPreRenderTick = uint.MaxValue;
 
             _getHuntEdgeActive = null;
@@ -495,9 +421,8 @@ namespace ModpackOptimizer.Systems
             _catalystParticlePlayerIdx = -1;
             _getCatalystFoamList = null;
 
-            _silkyBlurCooldown = 0;
-            _getSilkyBlurRT = null;
-            _lastSilkyBlurTick = uint.MaxValue;
+            _isFgptAnyHitboxEnabled = null;
+
             _calMultiVariantWallType = null;
             _calIsMultiVariantWall = null;
             _getSotsLowFidelity = null;
@@ -540,18 +465,11 @@ namespace ModpackOptimizer.Systems
             _cojGiantLightAsset = null;
             _cojGreatBlastAsset = null;
 
-            _getImproveUiThemeType = null;
-            _getImproveItemSlotTheme = null;
-            _getImproveItemSlotReady = null;
-            _getImproveStackTargets = null;
 
             _sizeScalingType = null;
             _sizeScalingProjLookup = null;
             _sizeScalingLookupBuilt = false;
-            _cachedGelGlovePro = null;
-            _gelGloveLookupDone = false;
 
-            WrapProjType = -1;
             DarkSludgeType = -1;
             StellarBlackHoleType = -1;
             CatalystRocksType = -1;
@@ -566,6 +484,8 @@ namespace ModpackOptimizer.Systems
         {
             if (Main.dedServ)
                 return;
+
+            InstallClientRenderHooks();
 
             try
             {
@@ -600,12 +520,7 @@ namespace ModpackOptimizer.Systems
             _primNonEmptyMask = 0;
             _pixelManagerNonEmptyMask = 0;
             _lumNonEmptyMask = 0;
-            _silkyBlurCooldown = 0;
-            _improveBlurCooldown = 0;
-            _improveCapturedThisFrame = false;
             _miracleBlightRtDrawsThisFrame = 0;
-            _lastSilkyBlurTick = uint.MaxValue;
-            _lastImproveBlurTick = uint.MaxValue;
             _lastItemPreRenderTick = uint.MaxValue;
             _projSeenThisTickMask = 0;
             _projWasActiveMask = 0;
@@ -621,10 +536,6 @@ namespace ModpackOptimizer.Systems
             _projSeenThisTickMask = 0;
             if (!Main.dedServ)
             {
-                if (_silkyBlurCooldown > 0)
-                    _silkyBlurCooldown--;
-                if (_improveBlurCooldown > 0)
-                    _improveBlurCooldown--;
                 if (_noxusPlayerPostFxTicks > 0)
                     _noxusPlayerPostFxTicks--;
             }
@@ -1057,127 +968,6 @@ namespace ModpackOptimizer.Systems
                         });
                         ActiveHooksCount++;
                     }
-                }
-            }
-            catch { }
-        }
-
-        private static void TryHookCalamityCommon(Mod calamity)
-        {
-            Assembly calAsm = calamity?.Code;
-            if (calAsm == null)
-                return;
-
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            try
-            {
-                if (calamity.TryFind<ModProjectile>("ViridVanguardBlade", out ModProjectile viridBlade))
-                    ViridVanguardBladeType = viridBlade.Type;
-
-                Type calPlayerType = calAsm.GetType("CalamityMod.CalPlayer.CalamityPlayer");
-                if (calPlayerType == null)
-                    return;
-
-                FieldInfo dodgeField = calPlayerType.GetField("DodgeEffects", AnyInst);
-                if (dodgeField != null)
-                {
-                    ParameterExpression pMp = Expression.Parameter(typeof(ModPlayer), "mp");
-                    _getCalDodgeEffects = Expression.Lambda<Func<ModPlayer, IList>>(
-                        Expression.Convert(Expression.Field(Expression.Convert(pMp, calPlayerType), dodgeField), typeof(IList)),
-                        pMp).Compile();
-                }
-
-                FieldInfo demonAltarField = calPlayerType.GetField("DemonAltarDialogueCooldown", AnyInst);
-                if (demonAltarField != null)
-                {
-                    ParameterExpression pMp = Expression.Parameter(typeof(ModPlayer), "mp");
-                    _getCalDemonAltarCooldown = Expression.Lambda<Func<ModPlayer, int>>(
-                        Expression.Field(Expression.Convert(pMp, calPlayerType), demonAltarField),
-                        pMp).Compile();
-                }
-
-                // 1. CalamityPlayer.ResetEffects: skip Main.projectile.Any(...) when 0 ViridVanguardBlade active,
-                //    and reuse DodgeEffects List<> via Clear() instead of allocating a new List every tick.
-                MethodInfo resetEffects = calPlayerType.GetMethod("ResetEffects", AnyInst, null, Type.EmptyTypes, null);
-                if (resetEffects != null)
-                {
-                    MonoModHooks.Modify(resetEffects, il =>
-                    {
-                        var c = new ILCursor(il);
-                        FieldInfo projField = typeof(Main).GetField("projectile", BindingFlags.Public | BindingFlags.Static);
-                        FieldInfo viridField = calPlayerType.GetField("ViridVanguardActiveAttackerThisFrame", AnyInst);
-                        if (projField != null && viridField != null && ViridVanguardBladeType > 0)
-                        {
-                            var scanC = c.Clone();
-                            if (scanC.TryGotoNext(MoveType.Before, i => i.MatchLdsfld(projField)))
-                            {
-                                var stfldC = scanC.Clone();
-                                if (stfldC.TryGotoNext(MoveType.Before, i => i.MatchStfld(viridField)) &&
-                                    stfldC.Index - scanC.Index <= 10)
-                                {
-                                    var runScan = scanC.DefineLabel();
-                                    var storeRes = stfldC.DefineLabel();
-                                    scanC.EmitDelegate<Func<bool>>(ShouldRunViridVanguardScan);
-                                    scanC.Emit(OpCodes.Brtrue, runScan);
-                                    scanC.Emit(OpCodes.Ldc_I4_0);
-                                    scanC.Emit(OpCodes.Br, storeRes);
-                                    scanC.MarkLabel(runScan);
-                                    stfldC.MarkLabel(storeRes);
-                                    ActiveHooksCount++;
-                                }
-                            }
-                        }
-
-                        if (_getCalDodgeEffects != null && dodgeField != null)
-                        {
-                            var dC = c.Clone();
-                            if (dC.TryGotoNext(MoveType.Before,
-                                i => i.MatchLdarg(0),
-                                i => i.OpCode == OpCodes.Newobj,
-                                i => i.MatchStfld(dodgeField)))
-                            {
-                                var afterStore = dC.Clone();
-                                afterStore.Index += 3;
-                                var skipAlloc = afterStore.DefineLabel();
-                                afterStore.MarkLabel(skipAlloc);
-
-                                dC.Emit(OpCodes.Ldarg_0);
-                                dC.EmitDelegate<Func<ModPlayer, bool>>(TryClearCalDodgeEffects);
-                                dC.Emit(OpCodes.Brtrue, skipAlloc);
-                                ActiveHooksCount++;
-                            }
-                        }
-                    });
-                }
-
-                // 2. CalamityPlayer.PostUpdateMiscEffects: check adjTile[26] / miscCounter / cooldown BEFORE Player.inventory.Any closures.
-                MethodInfo postUpdMisc = calPlayerType.GetMethod("PostUpdateMiscEffects", AnyInst, null, Type.EmptyTypes, null);
-                FieldInfo invField = typeof(Player).GetField("inventory", BindingFlags.Public | BindingFlags.Instance);
-                MethodInfo demonTalk = calPlayerType.GetMethod("DemonAltarTalking", AnyInst, null, Type.EmptyTypes, null);
-                if (postUpdMisc != null && invField != null && demonTalk != null && _getCalDemonAltarCooldown != null)
-                {
-                    MonoModHooks.Modify(postUpdMisc, il =>
-                    {
-                        var c = new ILCursor(il);
-                        if (c.TryGotoNext(MoveType.Before,
-                            i => i.MatchLdarg(0),
-                            i => i.OpCode == OpCodes.Call && i.Operand is MethodReference mr && mr.Name == "get_Player",
-                            i => i.MatchLdfld(invField)))
-                        {
-                            var talkC = c.Clone();
-                            if (talkC.TryGotoNext(MoveType.After, i => i.MatchCall(demonTalk)) &&
-                                talkC.Index - c.Index <= 45)
-                            {
-                                var skipCheck = talkC.DefineLabel();
-                                talkC.MarkLabel(skipCheck);
-                                c.Emit(OpCodes.Ldarg_0);
-                                c.EmitDelegate<Func<ModPlayer, bool>>(ShouldCheckCalDemonAltar);
-                                c.Emit(OpCodes.Brfalse, skipCheck);
-                                ActiveHooksCount++;
-                            }
-                        }
-                    });
                 }
             }
             catch { }
@@ -1661,60 +1451,6 @@ namespace ModpackOptimizer.Systems
             catch { }
         }
 
-        // -------------------- SilkyUIFramework --------------------
-        private static void TryHookSilkyUIRenderSystems(Assembly silkyAsm)
-        {
-            if (silkyAsm == null)
-                return;
-
-            const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-            const BindingFlags AnyInstance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            try
-            {
-                Type blurSysType = silkyAsm.GetType("SilkyUIFramework.BlurMakeSystem");
-                Type baseBodyType = silkyAsm.GetType("SilkyUIFramework.Elements.BaseBody");
-
-                if (blurSysType != null)
-                    _getSilkyBlurRT = BuildStaticGetter<RenderTarget2D>(blurSysType, "BlurRenderTarget");
-
-                MethodInfo kawaseSingle = blurSysType?.GetMethod("KawaseBlur", AnyStatic, null, new[] { typeof(RenderTarget2D) }, null);
-                MethodInfo drawBlurRegions = baseBodyType?.GetMethod("DrawBlurRegions", AnyInstance);
-
-                if (drawBlurRegions != null)
-                {
-                    MonoModHooks.Modify(drawBlurRegions, il =>
-                    {
-                        var c = new ILCursor(il);
-                        while (c.TryGotoNext(MoveType.Before, i =>
-                            (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) &&
-                            i.Operand is MethodReference mr &&
-                            mr.Name == "SampleVersion"))
-                        {
-                            c.EmitDelegate<Action>(MarkSilkyBlurUsed);
-                            c.Index++;
-                        }
-                    });
-                    ActiveHooksCount++;
-                }
-
-                if (kawaseSingle != null)
-                {
-                    MonoModHooks.Modify(kawaseSingle, il =>
-                    {
-                        var c = new ILCursor(il);
-                        var runFull = c.DefineLabel();
-                        c.EmitDelegate<Func<bool>>(ShouldSkipSilkyFullScreenBlur);
-                        c.Emit(OpCodes.Brfalse, runFull);
-                        c.Emit(OpCodes.Ret);
-                        c.MarkLabel(runFull);
-                    });
-                    ActiveHooksCount++;
-                }
-            }
-            catch { }
-        }
-
         // -------------------- WHummusMultiModBalancing --------------------
         private static void TryHookWHummusClient(Assembly whAsm)
         {
@@ -1738,72 +1474,6 @@ namespace ModpackOptimizer.Systems
                         c.Emit(OpCodes.Brtrue, runOrig);
                         c.EmitDelegate<Action>(RecordSavedPass);
                         c.Emit(OpCodes.Ldc_I4_1);
-                        c.Emit(OpCodes.Ret);
-                        c.MarkLabel(runOrig);
-                    });
-
-                    ActiveHooksCount++;
-                }
-            }
-            catch { }
-        }
-
-        private static void TryHookWHummusCommon(Assembly whAsm)
-        {
-            if (whAsm == null)
-                return;
-
-            try
-            {
-                Type stealthType = whAsm.GetType("WHummusMultiModBalancing.Content.ItemChanges.WeaponChanges.General.StealthConsumption");
-                MethodInfo aiMethod = stealthType?.GetMethod("AI", BindingFlags.Public | BindingFlags.Instance);
-                MethodInfo getModMethod = typeof(ModLoader).GetMethod("GetMod", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
-                if (aiMethod == null || getModMethod == null)
-                    return;
-
-                MonoModHooks.Modify(aiMethod, il =>
-                {
-                    var c = new ILCursor(il);
-                    if (c.TryGotoNext(MoveType.Before,
-                        i => i.MatchLdstr("ThoriumMod"),
-                        i => i.MatchCall(getModMethod),
-                        i => i.MatchLdstr("GelGlovePro"),
-                        i => (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) &&
-                             i.Operand is MethodReference mr &&
-                             mr.Name == "Find"))
-                    {
-                        c.RemoveRange(4);
-                        c.EmitDelegate<Func<ModProjectile>>(GetCachedGelGlovePro);
-                        ActiveHooksCount++;
-                    }
-                });
-            }
-            catch { }
-        }
-
-        // -------------------- HomewardRagnarok --------------------
-        private static void TryHookHomewardWrapDetection(Assembly hrAsm, Mod cojMod)
-        {
-            if (hrAsm == null || cojMod == null)
-                return;
-
-            try
-            {
-                if (!cojMod.TryFind<ModProjectile>("Wrap_proj", out ModProjectile wrapProj))
-                    return;
-
-                WrapProjType = wrapProj.Type;
-                Type wrapDetectType = hrAsm.GetType("HomewardRagnarok.Mods.ContinentOfJourneyRebalance.WrapDetection");
-                MethodInfo aiMethod = wrapDetectType?.GetMethod("AI", BindingFlags.Public | BindingFlags.Instance);
-                if (aiMethod != null)
-                {
-                    MonoModHooks.Modify(aiMethod, il =>
-                    {
-                        var c = new ILCursor(il);
-                        var runOrig = c.DefineLabel();
-                        c.EmitDelegate<Func<bool>>(ShouldRunWrapDetection);
-                        c.Emit(OpCodes.Brtrue, runOrig);
-                        c.EmitDelegate<Action>(RecordSavedPass);
                         c.Emit(OpCodes.Ret);
                         c.MarkLabel(runOrig);
                     });
@@ -2005,89 +1675,6 @@ namespace ModpackOptimizer.Systems
                 }
             }
             catch { }
-        }
-
-        // -------------------- ImproveGame --------------------
-        private static void TryHookImproveGameRenderSystems(Mod improveGame)
-        {
-            Assembly improveAsm = improveGame?.Code;
-            if (improveAsm == null)
-                return;
-
-            const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            try
-            {
-                Type blurSysType = improveAsm.GetType("ImproveGame.UIFramework.BlurMakeSystem");
-                if (blurSysType == null)
-                    return;
-
-                _getImproveBlurAvailable = BuildStaticGetter<bool>(blurSysType, "BlurAvailable");
-                _getImproveSingleBlur = BuildStaticGetter<bool>(blurSysType, "SingleBlur");
-                _getImproveBlurRT = BuildStaticGetter<RenderTarget2D>(blurSysType, "BlurRenderTarget");
-
-                MethodInfo watchMethod = blurSysType.GetMethod("WatchRenderTarget", AnyStatic);
-                if (watchMethod != null)
-                    _callImproveWatchRT = (Action)Delegate.CreateDelegate(typeof(Action), watchMethod);
-
-                MethodInfo makeKawase0 = blurSysType.GetMethod("MakeKawaseBlur", AnyStatic, null, Type.EmptyTypes, null);
-                MethodInfo makeKawase1 = blurSysType.GetMethod("MakeKawaseBlur", AnyStatic, null, new[] { typeof(RenderTarget2D) }, null);
-                if (makeKawase1 != null)
-                    _callImproveMakeKawaseWithRT = (Action<RenderTarget2D>)Delegate.CreateDelegate(typeof(Action<RenderTarget2D>), makeKawase1);
-
-                MethodInfo onChatBubbles = blurSysType.GetMethod("On_Main_DrawPlayerChatBubbles", AnyInst | AnyStatic);
-                MethodInfo onDrawInterface = blurSysType.GetMethod("On_Main_DrawInterface", AnyInst | AnyStatic);
-
-                if (makeKawase0 != null && _callImproveMakeKawaseWithRT != null && onChatBubbles != null && onDrawInterface != null)
-                {
-                    MonoModHooks.Modify(makeKawase0, il =>
-                    {
-                        var c = new ILCursor(il);
-                        var runOrig = c.DefineLabel();
-                        c.EmitDelegate<Func<bool>>(OnImproveBlurRequested);
-                        c.Emit(OpCodes.Brfalse, runOrig);
-                        c.Emit(OpCodes.Ret);
-                        c.MarkLabel(runOrig);
-                    });
-
-                    int chatOffset = onChatBubbles.IsStatic ? 0 : 1;
-                    MonoModHooks.Modify(onChatBubbles, il =>
-                    {
-                        var c = new ILCursor(il);
-                        var runOrig = c.DefineLabel();
-                        c.EmitDelegate<Func<bool>>(ShouldSkipImproveCapture);
-                        c.Emit(OpCodes.Brfalse, runOrig);
-                        c.Emit(OpCodes.Ldarg, chatOffset + 0); // orig
-                        c.Emit(OpCodes.Ldarg, chatOffset + 1); // self
-                        c.EmitDelegate<Action<On_Main.orig_DrawPlayerChatBubbles, Main>>(InvokeOrigDrawChatBubbles);
-                        c.EmitDelegate<Action>(RecordSavedPass);
-                        c.Emit(OpCodes.Ret);
-                        c.MarkLabel(runOrig);
-                    });
-
-                    int uiOffset = onDrawInterface.IsStatic ? 0 : 1;
-                    MonoModHooks.Modify(onDrawInterface, il =>
-                    {
-                        var c = new ILCursor(il);
-                        var runOrig = c.DefineLabel();
-                        c.EmitDelegate<Func<bool>>(ShouldSkipImproveDrawInterface);
-                        c.Emit(OpCodes.Brfalse, runOrig);
-                        c.Emit(OpCodes.Ldarg, uiOffset + 0); // orig
-                        c.Emit(OpCodes.Ldarg, uiOffset + 1); // self
-                        c.Emit(OpCodes.Ldarg, uiOffset + 2); // gameTime
-                        c.EmitDelegate<Action<On_Main.orig_DrawInterface, Main, GameTime>>(InvokeOrigDrawInterface);
-                        c.EmitDelegate<Action>(RecordSavedPass);
-                        c.Emit(OpCodes.Ret);
-                        c.MarkLabel(runOrig);
-                    });
-
-                    ActiveHooksCount += 3;
-                }
-            }
-            catch { }
-
-            TryHookImproveGameRenderTargetContentSystem(improveAsm);
         }
 
         // -------------------- Daybreak --------------------
@@ -2564,40 +2151,6 @@ namespace ModpackOptimizer.Systems
             return ShouldSkipCatalystNebulaLayer(_catalystNebulaLayerInstance);
         }
 
-        // SilkyUI helpers
-        private static void MarkSilkyBlurUsed()
-        {
-            _silkyBlurCooldown = 12;
-        }
-
-        private static bool ShouldSkipSilkyFullScreenBlur()
-        {
-            if (!IsCalamityRenderFixEnabled())
-                return false;
-
-            if (_silkyBlurCooldown <= 0)
-            {
-                _savedModPassesAccum++;
-                return true;
-            }
-
-            if (_getSilkyBlurRT != null)
-            {
-                RenderTarget2D rt = _getSilkyBlurRT();
-                uint now = Main.GameUpdateCount;
-                if (rt != null && !rt.IsDisposed && !rt.IsContentLost &&
-                    _lastSilkyBlurTick != uint.MaxValue &&
-                    unchecked(now - _lastSilkyBlurTick) < 3u)
-                {
-                    _savedModPassesAccum++;
-                    return true;
-                }
-                _lastSilkyBlurTick = now;
-            }
-
-            return false;
-        }
-
         // WHummus / Homeward helpers
         private static bool IsTrackedSizeScalingProjectile(Projectile proj)
         {
@@ -2628,22 +2181,6 @@ namespace ModpackOptimizer.Systems
 
             int type = proj.type;
             return (uint)type < (uint)_sizeScalingProjLookup.Length && _sizeScalingProjLookup[type];
-        }
-
-        private static ModProjectile GetCachedGelGlovePro()
-        {
-            if (!_gelGloveLookupDone)
-            {
-                if (ModLoader.TryGetMod("ThoriumMod", out Mod thorium))
-                    thorium.TryFind("GelGlovePro", out _cachedGelGlovePro);
-                _gelGloveLookupDone = true;
-            }
-            return _cachedGelGlovePro;
-        }
-
-        private static bool ShouldRunWrapDetection()
-        {
-            return !IsModpackMicroFixEnabled() || IsProjKindActive(TrackWrapProj);
         }
 
         // -------------------- Expression / Generic Builders for Internal Mod Types --------------------
@@ -2990,69 +2527,6 @@ namespace ModpackOptimizer.Systems
             return IsModpackMicroFixEnabled() && !IsProjKindActive(TrackInfernumSpecialized);
         }
 
-        // -------------------- ImproveGame Blur Handlers --------------------
-        private static bool OnImproveBlurRequested()
-        {
-            _improveBlurCooldown = 12;
-
-            if (!IsModpackMicroFixEnabled() || _improveCapturedThisFrame)
-                return false;
-
-            if (_getImproveBlurAvailable != null && _getImproveBlurAvailable() &&
-                _getImproveSingleBlur != null && _getImproveSingleBlur())
-            {
-                if (_getImproveBlurRT != null)
-                {
-                    RenderTarget2D rt = _getImproveBlurRT();
-                    uint now = Main.GameUpdateCount;
-                    if (rt != null && !rt.IsDisposed && !rt.IsContentLost &&
-                        _lastImproveBlurTick != uint.MaxValue &&
-                        unchecked(now - _lastImproveBlurTick) < 3u)
-                    {
-                        _savedModPassesAccum++;
-                        return true;
-                    }
-                    _lastImproveBlurTick = now;
-                }
-
-                _callImproveWatchRT?.Invoke();
-                _callImproveMakeKawaseWithRT?.Invoke(Main.screenTarget);
-                return true;
-            }
-
-            return false;
-        }
-
-        private static bool ShouldSkipImproveCapture()
-        {
-            bool canSkip = IsModpackMicroFixEnabled() &&
-                           _improveBlurCooldown <= 0 &&
-                           _getImproveBlurAvailable != null && _getImproveBlurAvailable() &&
-                           _getImproveSingleBlur != null && _getImproveSingleBlur();
-
-            if (canSkip)
-            {
-                _improveCapturedThisFrame = false;
-                return true;
-            }
-
-            _improveCapturedThisFrame = true;
-            return false;
-        }
-
-        private static void InvokeOrigDrawChatBubbles(On_Main.orig_DrawPlayerChatBubbles orig, Main self)
-        {
-            orig(self);
-        }
-
-        private static bool ShouldSkipImproveDrawInterface()
-        {
-            return IsModpackMicroFixEnabled() &&
-                   !_improveCapturedThisFrame &&
-                   _getImproveBlurAvailable != null && _getImproveBlurAvailable() &&
-                   _getImproveSingleBlur != null && _getImproveSingleBlur();
-        }
-
         private static void InvokeOrigDrawInterface(On_Main.orig_DrawInterface orig, Main self, GameTime gameTime)
         {
             orig(self, gameTime);
@@ -3224,334 +2698,6 @@ namespace ModpackOptimizer.Systems
             catch { }
         }
 
-        private static void TryHookImproveGameCommon(Mod improveGame)
-        {
-            Assembly improveAsm = improveGame?.Code;
-            if (improveAsm == null)
-                return;
-
-            const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            try
-            {
-                Type cfgType = improveAsm.GetType("ImproveGame.Common.Configs.ImproveConfigs");
-                if (cfgType != null)
-                {
-                    PropertyInfo instProp = cfgType.GetProperty("Instance", AnyStatic);
-                    FieldInfo svField = cfgType.GetField("SuperVault", AnyInst);
-                    if (instProp != null && svField != null)
-                    {
-                        MemberExpression instExpr = Expression.Property(null, instProp);
-                        _getImproveSuperVaultEnabled = Expression.Lambda<Func<bool>>(
-                            Expression.Condition(
-                                Expression.Equal(instExpr, Expression.Constant(null, cfgType)),
-                                Expression.Constant(false),
-                                Expression.Field(instExpr, svField))
-                        ).Compile();
-                    }
-                }
-
-                if (improveGame.TryFind<ModPlayer>("DataPlayer", out ModPlayer dataPlayer))
-                {
-                    _improveDataPlayerIdx = dataPlayer.Index;
-                    FieldInfo svItemsField = dataPlayer.GetType().GetField("SuperVault", AnyInst);
-                    if (svItemsField != null)
-                    {
-                        ParameterExpression pMp = Expression.Parameter(typeof(ModPlayer), "mp");
-                        _getImproveSuperVaultItems = Expression.Lambda<Func<ModPlayer, Item[]>>(
-                            Expression.Field(Expression.Convert(pMp, dataPlayer.GetType()), svItemsField), pMp).Compile();
-                    }
-                }
-
-                // 1. InfoAccessoryHelper.UpdateEquips: eliminate MyUtils.GetAllInventoryItemsList(Player, "inv void") per tick.
-                Type infoAccType = improveAsm.GetType("ImproveGame.Content.Functions.MinorPatches+InfoAccessoryHelper");
-                MethodInfo infoUpdEquips = infoAccType?.GetMethod("UpdateEquips", AnyInst, null, Type.EmptyTypes, null);
-                if (infoUpdEquips != null)
-                {
-                    MonoModHooks.Modify(infoUpdEquips, il =>
-                    {
-                        var c = new ILCursor(il);
-                        var runOrig = c.DefineLabel();
-                        c.Emit(OpCodes.Ldarg_0);
-                        c.EmitDelegate<Func<ModPlayer, bool>>(TryFastImproveInfoAccessoryUpdateEquips);
-                        c.Emit(OpCodes.Brfalse, runOrig);
-                        c.Emit(OpCodes.Ret);
-                        c.MarkLabel(runOrig);
-                    });
-                    ActiveHooksCount++;
-                }
-
-                // 2. PlayerUpdater.UpdateHasItemLists: eliminate 2 Dict + 2 List + 2 string + 3 LINQ allocs per tick.
-                Type updaterType = improveAsm.GetType("ImproveGame.Core.PlayerUpdater");
-                Type existItemsType = improveAsm.GetType("ImproveGame.Core.CurrentFrameProperties+ExistItems");
-                Type itemStackType = improveAsm.GetType("ImproveGame.Core.ItemTotalStack");
-                Type containerIface = improveAsm.GetType("ImproveGame.UI.ItemContainer.IItemContainer");
-                MethodInfo updMethod = updaterType?.GetMethod("UpdateHasItemLists", AnyInst, null, Type.EmptyTypes, null);
-                if (updaterType != null && existItemsType != null && itemStackType != null && containerIface != null && updMethod != null)
-                {
-                    MethodInfo builder = typeof(ModpackCompatHooksSystem).GetMethod(
-                        nameof(BuildImprovePlayerUpdaterGeneric),
-                        BindingFlags.NonPublic | BindingFlags.Static);
-                    _improveFastUpdateHasItemLists = builder?.MakeGenericMethod(itemStackType)
-                        .Invoke(null, new object[] { updaterType, existItemsType, itemStackType, containerIface }) as Action<ModPlayer>;
-
-                    if (_improveFastUpdateHasItemLists != null)
-                    {
-                        MonoModHooks.Modify(updMethod, il =>
-                        {
-                            var c = new ILCursor(il);
-                            var runOrig = c.DefineLabel();
-                            c.Emit(OpCodes.Ldarg_0);
-                            c.EmitDelegate<Func<ModPlayer, bool>>(TryFastImprovePlayerUpdater);
-                            c.Emit(OpCodes.Brfalse, runOrig);
-                            c.Emit(OpCodes.Ret);
-                            c.MarkLabel(runOrig);
-                        });
-                        ActiveHooksCount++;
-                    }
-                }
-            }
-            catch { }
-        }
-
-        private delegate void AccumulateStackDelegate<T>(ref T entry, int addStack);
-
-        private static Action<ModPlayer> BuildImprovePlayerUpdaterGeneric<TStack>(
-            Type updaterType,
-            Type existItemsType,
-            Type itemStackType,
-            Type containerIface)
-        {
-            const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            FieldInfo selfInvField = updaterType.GetField("InventoryCount", AnyInst);
-            FieldInfo mainInvField = existItemsType.GetField("InventoryCount", AnyStatic);
-            FieldInfo mainBanksField = existItemsType.GetField("BanksCount", AnyStatic);
-            FieldInfo mainBagField = existItemsType.GetField("BigBagCount", AnyStatic);
-            FieldInfo numField = itemStackType.GetField("Number", AnyInst);
-            ConstructorInfo stackCtor = itemStackType.GetConstructor(new[] { typeof(Item) });
-            PropertyInfo containerProp = containerIface.GetProperty("ItemContainer", AnyInst);
-
-            if (selfInvField == null || mainInvField == null || mainBanksField == null || mainBagField == null ||
-                numField == null || stackCtor == null || containerProp == null)
-            {
-                return null;
-            }
-
-            ParameterExpression pMp = Expression.Parameter(typeof(ModPlayer), "mp");
-            Func<ModPlayer, Dictionary<int, TStack>> getSelfInv = Expression.Lambda<Func<ModPlayer, Dictionary<int, TStack>>>(
-                Expression.Field(Expression.Convert(pMp, updaterType), selfInvField), pMp).Compile();
-
-            Dictionary<int, TStack> mainInv = mainInvField.GetValue(null) as Dictionary<int, TStack>;
-            Dictionary<int, TStack> mainBanks = mainBanksField.GetValue(null) as Dictionary<int, TStack>;
-            Dictionary<int, TStack> mainBag = mainBagField.GetValue(null) as Dictionary<int, TStack>;
-            if (mainInv == null || mainBanks == null || mainBag == null)
-                return null;
-
-            ParameterExpression pItem = Expression.Parameter(typeof(Item), "item");
-            Func<Item, TStack> createStack = Expression.Lambda<Func<Item, TStack>>(
-                Expression.New(stackCtor, pItem), pItem).Compile();
-
-            ParameterExpression pRef = Expression.Parameter(itemStackType.MakeByRefType(), "entry");
-            ParameterExpression pAdd = Expression.Parameter(typeof(int), "add");
-            AccumulateStackDelegate<TStack> addStack = Expression.Lambda<AccumulateStackDelegate<TStack>>(
-                Expression.AddAssign(Expression.Field(pRef, numField), pAdd), pRef, pAdd).Compile();
-
-            ParameterExpression pModItem = Expression.Parameter(typeof(ModItem), "mi");
-            Func<ModItem, List<Item>> getContainerItems = Expression.Lambda<Func<ModItem, List<Item>>>(
-                Expression.Condition(
-                    Expression.TypeIs(pModItem, containerIface),
-                    Expression.Property(Expression.Convert(pModItem, containerIface), containerProp),
-                    Expression.Constant(null, typeof(List<Item>))),
-                pModItem).Compile();
-
-            void CountArray(Item[] arr, Dictionary<int, TStack> dict)
-            {
-                if (arr == null)
-                    return;
-                for (int i = 0; i < arr.Length; i++)
-                {
-                    Item item = arr[i];
-                    if (item == null || item.IsAir)
-                        continue;
-
-                    if (item.ModItem != null)
-                    {
-                        List<Item> inner = getContainerItems(item.ModItem);
-                        if (inner != null)
-                        {
-                            for (int j = 0; j < inner.Count; j++)
-                            {
-                                Item sub = inner[j];
-                                if (sub == null || sub.IsAir)
-                                    continue;
-                                ref TStack subEntry = ref CollectionsMarshal.GetValueRefOrAddDefault(dict, sub.type, out bool subExists);
-                                if (subExists)
-                                    addStack(ref subEntry, sub.stack);
-                                else
-                                    subEntry = createStack(sub);
-                            }
-                        }
-                    }
-
-                    ref TStack entry = ref CollectionsMarshal.GetValueRefOrAddDefault(dict, item.type, out bool exists);
-                    if (exists)
-                        addStack(ref entry, item.stack);
-                    else
-                        entry = createStack(item);
-                }
-            }
-
-            return mp =>
-            {
-                Player player = mp.Player;
-                Dictionary<int, TStack> invCount = getSelfInv(mp);
-                invCount.Clear();
-                CountArray(player.inventory, invCount);
-
-                if (Main.myPlayer != player.whoAmI)
-                    return;
-
-                mainInv.Clear();
-                mainBanks.Clear();
-                mainBag.Clear();
-
-                foreach (KeyValuePair<int, TStack> kv in invCount)
-                    mainInv[kv.Key] = kv.Value;
-
-                // BanksCount = "inv mod" ignored => piggy, safe, forge, void
-                CountArray(player.bank?.item, mainBanks);
-                CountArray(player.bank2?.item, mainBanks);
-                CountArray(player.bank3?.item, mainBanks);
-                CountArray(player.bank4?.item, mainBanks);
-
-                // BigBagCount = "inv portable" ignored => SuperVault when enabled
-                if (_getImproveSuperVaultEnabled != null && _getImproveSuperVaultEnabled() &&
-                    _improveDataPlayerIdx >= 0 && _getImproveSuperVaultItems != null &&
-                    _improveDataPlayerIdx < player.ModPlayers.Length)
-                {
-                    CountArray(_getImproveSuperVaultItems(player.ModPlayers[_improveDataPlayerIdx]), mainBag);
-                }
-            };
-        }
-
-        private static bool TryFastImprovePlayerUpdater(ModPlayer mp)
-        {
-            if (!IsModpackMicroFixEnabled() || _improveFastUpdateHasItemLists == null || mp == null)
-                return false;
-
-            _improveFastUpdateHasItemLists(mp);
-            return true;
-        }
-
-        private static bool TryFastImproveInfoAccessoryUpdateEquips(ModPlayer mp)
-        {
-            if (!IsModpackMicroFixEnabled() || mp == null)
-                return false;
-
-            Player player = mp.Player;
-            if (player.whoAmI != Main.myPlayer)
-                return true;
-
-            void ScanArray(Item[] arr)
-            {
-                if (arr == null)
-                    return;
-                for (int i = 0; i < arr.Length; i++)
-                {
-                    Item item = arr[i];
-                    if (item != null && !item.IsAir && item.type != ItemID.EncumberingStone)
-                    {
-                        ItemLoader.UpdateInventory(item, player);
-                        player.RefreshInfoAccsFromItemType(item);
-                        player.RefreshMechanicalAccsFromItemType(item.type);
-                    }
-                }
-            }
-
-            ScanArray(player.bank?.item);
-            ScanArray(player.bank2?.item);
-            ScanArray(player.bank3?.item);
-            if (_getImproveSuperVaultEnabled != null && _getImproveSuperVaultEnabled() &&
-                _improveDataPlayerIdx >= 0 && _getImproveSuperVaultItems != null &&
-                _improveDataPlayerIdx < player.ModPlayers.Length)
-            {
-                ScanArray(_getImproveSuperVaultItems(player.ModPlayers[_improveDataPlayerIdx]));
-            }
-
-            return true;
-        }
-
-        private static void TryHookThoriumCommon(Assembly thorAsm)
-        {
-            if (thorAsm == null)
-                return;
-
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            try
-            {
-                Type thorPlayerType = thorAsm.GetType("ThoriumMod.ThoriumPlayer");
-                Type birdFeederType = thorAsm.GetType("ThoriumMod.Items.Donate.BirdFeeder");
-                Type birdFeederTileType = thorAsm.GetType("ThoriumMod.Tiles.BirdFeederTile");
-                MethodInfo getBirdPossible = thorPlayerType?.GetMethod("GetBirdFeederSeedPossible", AnyInst, null, Type.EmptyTypes, null);
-
-                if (birdFeederType != null && birdFeederTileType != null && getBirdPossible != null)
-                {
-                    _getThoriumBirdFeederItems = BuildStaticGetter<ICollection<int>>(birdFeederType, "IsBirdFeeder");
-                    _getThoriumBirdFeederTEs = BuildStaticGetter<ICollection<int>>(birdFeederTileType, "IsBirdFeederTileEntity");
-                    if (_getThoriumBirdFeederItems != null && _getThoriumBirdFeederTEs != null)
-                    {
-                        MonoModHooks.Modify(getBirdPossible, il =>
-                        {
-                            var c = new ILCursor(il);
-                            var runOrig = c.DefineLabel();
-                            c.EmitDelegate<Func<bool>>(IsModpackMicroFixEnabled);
-                            c.Emit(OpCodes.Brfalse, runOrig);
-                            c.Emit(OpCodes.Ldarg_0);
-                            c.EmitDelegate<Func<ModPlayer, bool>>(FastThoriumGetBirdFeederSeedPossible);
-                            c.Emit(OpCodes.Ret);
-                            c.MarkLabel(runOrig);
-                        });
-                        ActiveHooksCount++;
-                    }
-                }
-            }
-            catch { }
-        }
-
-        private static bool FastThoriumGetBirdFeederSeedPossible(ModPlayer mp)
-        {
-            if (_cachedThoriumBirdFeederTEs == null && _getThoriumBirdFeederTEs?.Invoke() is HashSet<int> teSet)
-                _cachedThoriumBirdFeederTEs = teSet;
-            if (_cachedThoriumBirdFeederItems == null && _getThoriumBirdFeederItems?.Invoke() is HashSet<int> itemSet)
-                _cachedThoriumBirdFeederItems = itemSet;
-
-            if (_cachedThoriumBirdFeederTEs != null)
-            {
-                foreach (Terraria.DataStructures.TileEntity te in Terraria.DataStructures.TileEntity.ByID.Values)
-                {
-                    if (_cachedThoriumBirdFeederTEs.Contains(te.type))
-                        return true;
-                }
-            }
-
-            if (_cachedThoriumBirdFeederItems != null && mp?.Player?.inventory != null)
-            {
-                Item[] inv = mp.Player.inventory;
-                for (int i = 0; i < inv.Length; i++)
-                {
-                    Item item = inv[i];
-                    if (item != null && item.stack > 0 && _cachedThoriumBirdFeederItems.Contains(item.type))
-                        return true;
-                }
-            }
-
-            return false;
-        }
-
         // -------------------- CalamityPlayer Fast-Path Handlers --------------------
         private static void EnsureCalBackpackCacheBuilt()
         {
@@ -3675,34 +2821,6 @@ namespace ModpackOptimizer.Systems
             }
 
             return true;
-        }
-
-        private static bool ShouldRunViridVanguardScan()
-        {
-            return !IsModpackMicroFixEnabled() || IsProjKindActive(TrackViridVanguard);
-        }
-
-        private static bool TryClearCalDodgeEffects(ModPlayer calPlayer)
-        {
-            if (!IsModpackMicroFixEnabled() || _getCalDodgeEffects == null || calPlayer == null)
-                return false;
-
-            IList list = _getCalDodgeEffects(calPlayer);
-            if (list == null)
-                return false;
-
-            if (list.Count > 0)
-                list.Clear();
-            return true;
-        }
-
-        private static bool ShouldCheckCalDemonAltar(ModPlayer calPlayer)
-        {
-            if (!IsModpackMicroFixEnabled() || _getCalDemonAltarCooldown == null || calPlayer == null)
-                return true;
-
-            Player p = calPlayer.Player;
-            return p.adjTile[TileID.DemonAltar] && p.miscCounter % 30 == 0 && _getCalDemonAltarCooldown(calPlayer) <= 0;
         }
 
         // -------------------- CatalystMod / RagnarokMod / Infernum Extra Handlers --------------------
@@ -4023,119 +3141,7 @@ namespace ModpackOptimizer.Systems
             catch { }
         }
 
-        // -------------------- ImproveGame RenderTargetContentSystem Zero-Alloc --------------------
-        private static void TryHookImproveGameRenderTargetContentSystem(Assembly improveAsm)
-        {
-            if (improveAsm == null)
-                return;
-
-            const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-            const BindingFlags AnyInst = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-            try
-            {
-                Type rtSysType = improveAsm.GetType("ImproveGame.Common.RenderTargetContents.RenderTargetContentSystem");
-                Type uiCfgType = improveAsm.GetType("ImproveGame.Common.Configs.UIConfigs");
-                Type itemSlotType = improveAsm.GetType("ImproveGame.Common.RenderTargetContents.ItemSlotContent");
-                Type nestedC = rtSysType?.GetNestedType("<>c", BindingFlags.NonPublic);
-                if (rtSysType == null || uiCfgType == null || itemSlotType == null || nestedC == null)
-                    return;
-
-                MethodInfo newDrawMi = null;
-                foreach (MethodInfo mi in nestedC.GetMethods(AnyInst))
-                {
-                    ParameterInfo[] ps = mi.GetParameters();
-                    if (mi.Name.Contains("<Load>b__", StringComparison.Ordinal) &&
-                        ps.Length == 1 &&
-                        ps[0].ParameterType == typeof(On_TimeLogger.orig_NewDrawFrame))
-                    {
-                        newDrawMi = mi;
-                        break;
-                    }
-                }
-                if (newDrawMi == null)
-                    return;
-
-                PropertyInfo uiInstProp = uiCfgType.GetProperty("Instance", AnyStatic);
-                FieldInfo uiThemeField = uiCfgType.GetField("ThemeType", AnyInst);
-                FieldInfo itemSlotField = rtSysType.GetField("ItemSlotTarget", AnyStatic);
-                FieldInfo stackListField = rtSysType.GetField("StackNumberRenderTargets", AnyStatic);
-                FieldInfo slotThemeField = itemSlotType.GetField("Theme", AnyInst);
-                PropertyInfo isReadyProp = typeof(ARenderTargetContentByRequest).GetProperty("IsReady", BindingFlags.Public | BindingFlags.Instance);
-
-                if (uiInstProp == null || uiThemeField == null || itemSlotField == null ||
-                    stackListField == null || slotThemeField == null || isReadyProp == null)
-                {
-                    return;
-                }
-
-                MemberExpression uiInstExpr = Expression.Property(null, uiInstProp);
-                _getImproveUiThemeType = Expression.Lambda<Func<int>>(
-                    Expression.Condition(
-                        Expression.Equal(uiInstExpr, Expression.Constant(null, uiCfgType)),
-                        Expression.Constant(-1),
-                        Expression.Convert(Expression.Field(uiInstExpr, uiThemeField), typeof(int)))
-                ).Compile();
-
-                MemberExpression slotExpr = Expression.Field(null, itemSlotField);
-                _getImproveItemSlotTheme = Expression.Lambda<Func<int>>(
-                    Expression.Condition(
-                        Expression.Equal(slotExpr, Expression.Constant(null, itemSlotType)),
-                        Expression.Constant(-2),
-                        Expression.Convert(Expression.Field(slotExpr, slotThemeField), typeof(int)))
-                ).Compile();
-
-                _getImproveItemSlotReady = Expression.Lambda<Func<bool>>(
-                    Expression.AndAlso(
-                        Expression.NotEqual(slotExpr, Expression.Constant(null, itemSlotType)),
-                        Expression.Property(Expression.Convert(slotExpr, typeof(ARenderTargetContentByRequest)), isReadyProp))
-                ).Compile();
-
-                _getImproveStackTargets = Expression.Lambda<Func<List<ARenderTargetContentByRequest>>>(
-                    Expression.Field(null, stackListField)
-                ).Compile();
-
-                MonoModHooks.Add(newDrawMi, (OrigImproveRtNewDrawFrame hookOrig, object self, On_TimeLogger.orig_NewDrawFrame orig) =>
-                {
-                    if (!IsModpackMicroFixEnabled())
-                    {
-                        hookOrig(self, orig);
-                        return;
-                    }
-
-                    if (_getImproveUiThemeType() == _getImproveItemSlotTheme() && _getImproveItemSlotReady())
-                    {
-                        List<ARenderTargetContentByRequest> list = _getImproveStackTargets();
-                        bool allReady = true;
-                        if (list != null)
-                        {
-                            for (int i = 0; i < list.Count; i++)
-                            {
-                                ARenderTargetContentByRequest rt = list[i];
-                                if (rt != null && !rt.IsReady)
-                                {
-                                    allReady = false;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (allReady)
-                        {
-                            orig();
-                            return;
-                        }
-                    }
-
-                    hookOrig(self, orig);
-                });
-
-                ActiveHooksCount++;
-            }
-            catch { }
-        }
-
-        // -------------------- fgpt Reload KeyNotFoundException Guard --------------------
+        // -------------------- fgpt Reload KeyNotFoundException & Hitbox Draw Guard --------------------
         private static void TryHookFgptInputFix(Assembly fgptAsm)
         {
             if (fgptAsm == null)
@@ -4164,6 +3170,72 @@ namespace ModpackOptimizer.Systems
                 }
             }
             catch { }
+
+            try
+            {
+                Type hitboxSysType = fgptAsm.GetType("fgpt.Systems.HitboxDrawingSystem");
+                Type hitboxCfgType = fgptAsm.GetType("fgpt.Configs.HitboxConfig");
+                MethodInfo drawHitboxes = hitboxSysType?.GetMethod(
+                    "DrawHitboxes",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+
+                if (drawHitboxes != null && hitboxCfgType != null)
+                {
+                    MethodInfo getInstOpen = typeof(ModContent).GetMethod(
+                        nameof(ModContent.GetInstance),
+                        BindingFlags.Public | BindingFlags.Static,
+                        null,
+                        Type.EmptyTypes,
+                        null);
+                    PropertyInfo pEnemyNpc = hitboxCfgType.GetProperty("DrawEnemyNPCs");
+                    PropertyInfo pEnemyProj = hitboxCfgType.GetProperty("DrawEnemyProjectiles");
+                    PropertyInfo pPlayers = hitboxCfgType.GetProperty("DrawPlayers");
+                    PropertyInfo pFriendlyProj = hitboxCfgType.GetProperty("DrawFriendlyProjectiles");
+
+                    if (getInstOpen != null && pEnemyNpc != null && pEnemyProj != null && pPlayers != null && pFriendlyProj != null)
+                    {
+                        MethodInfo getCfgMi = getInstOpen.MakeGenericMethod(hitboxCfgType);
+                        ParameterExpression cfgVar = Expression.Variable(hitboxCfgType, "cfg");
+                        Expression body = Expression.Block(
+                            new[] { cfgVar },
+                            Expression.Assign(cfgVar, Expression.Call(null, getCfgMi)),
+                            Expression.AndAlso(
+                                Expression.NotEqual(cfgVar, Expression.Constant(null, hitboxCfgType)),
+                                Expression.OrElse(
+                                    Expression.OrElse(
+                                        Expression.Property(cfgVar, pEnemyNpc),
+                                        Expression.Property(cfgVar, pEnemyProj)),
+                                    Expression.OrElse(
+                                        Expression.Property(cfgVar, pPlayers),
+                                        Expression.Property(cfgVar, pFriendlyProj)))));
+
+                        _isFgptAnyHitboxEnabled = Expression.Lambda<Func<bool>>(body).Compile();
+
+                        int argOffset = drawHitboxes.IsStatic ? 0 : 1;
+                        MonoModHooks.Modify(drawHitboxes, il =>
+                        {
+                            var c = new ILCursor(il);
+                            var runOrig = c.DefineLabel();
+                            c.EmitDelegate<Func<bool>>(ShouldSkipFgptDrawHitboxes);
+                            c.Emit(OpCodes.Brfalse, runOrig);
+                            c.Emit(OpCodes.Ldarg, argOffset + 0); // orig
+                            c.Emit(OpCodes.Ldarg, argOffset + 1); // self
+                            c.Emit(OpCodes.Ldarg, argOffset + 2); // gameTime
+                            c.EmitDelegate<Action<On_Main.orig_DrawInterface, Main, GameTime>>(InvokeOrigDrawInterface);
+                            c.EmitDelegate<Action>(RecordSavedPass);
+                            c.Emit(OpCodes.Ret);
+                            c.MarkLabel(runOrig);
+                        });
+                        ActiveHooksCount++;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static bool ShouldSkipFgptDrawHitboxes()
+        {
+            return IsModpackMicroFixEnabled() && _isFgptAnyHitboxEnabled != null && !_isFgptAnyHitboxEnabled();
         }
 
         // -------------------- Calamity MultiVariantWall Lookup --------------------
@@ -4335,18 +3407,16 @@ namespace ModpackOptimizer.Systems
     /// </summary>
     public class ModpackProjectilePresenceTracker : GlobalProjectile
     {
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
         private static int ComputeProjTrackMask(int type)
         {
             int mask = 0;
-            if (type == ModpackCompatHooksSystem.WrapProjType) mask |= ModpackCompatHooksSystem.TrackWrapProj;
             if (type == ModpackCompatHooksSystem.DarkSludgeType) mask |= ModpackCompatHooksSystem.TrackDarkSludge;
             if (type == ModpackCompatHooksSystem.StellarBlackHoleType) mask |= ModpackCompatHooksSystem.TrackStellarBlackHole;
             if (type == ModpackCompatHooksSystem.CatalystRocksType) mask |= ModpackCompatHooksSystem.TrackCatalystRocks;
             if (type == ModpackCompatHooksSystem.CatalystNebulaSpearType ||
                 type == ModpackCompatHooksSystem.CatalystNovaBeamType)
                 mask |= ModpackCompatHooksSystem.TrackCatalystNebulaBeam;
-            if (type == ModpackCompatHooksSystem.ViridVanguardBladeType)
-                mask |= ModpackCompatHooksSystem.TrackViridVanguard;
             if (type == ModpackCompatHooksSystem.RagnarokScourgesWormType)
                 mask |= ModpackCompatHooksSystem.TrackRagnarokWorm;
 

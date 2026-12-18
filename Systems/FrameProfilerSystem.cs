@@ -143,6 +143,7 @@ namespace ModpackOptimizer.Systems
         private static long _lastCulledLights;
         private static readonly StringBuilder _topSb = new StringBuilder(256);
         private static bool _shouldProfileCached;
+        private static bool _heavyDetoursInstalled;
 
         // GC & Allocation Rate (Main Thread)
         private static long _lastAllocBytes;
@@ -161,6 +162,11 @@ namespace ModpackOptimizer.Systems
 
         internal static void RefreshShouldProfile()
         {
+            if (Main.gameMenu || Main.dedServ)
+            {
+                _shouldProfileCached = false;
+                return;
+            }
             OptimizerConfig cfg = OptimizerConfig.Instance ?? ModContent.GetInstance<OptimizerConfig>();
             _shouldProfileCached = OptimizerHUDSystem.IsHudCurrentlyVisible || (cfg?.LogPerfToClientLog ?? false);
         }
@@ -185,6 +191,8 @@ namespace ModpackOptimizer.Systems
             _activeStageStartTs = 0;
         }
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Load()
         {
             if (Main.dedServ)
@@ -197,6 +205,12 @@ namespace ModpackOptimizer.Systems
             _lastGen0 = GC.CollectionCount(0);
             _lastGen1 = GC.CollectionCount(1);
             _lastGen2 = GC.CollectionCount(2);
+
+            OptimizerConfig cfg = OptimizerConfig.Instance ?? ModContent.GetInstance<OptimizerConfig>();
+            bool enableHeavyProfiler = cfg != null && (cfg.LogPerfToClientLog || cfg.EnableDeepPerModProfiling);
+            _heavyDetoursInstalled = enableHeavyProfiler;
+            if (!enableHeavyProfiler)
+                return;
 
             On_Main.CheckMonoliths += HookCheckMonoliths;
             On_Main.EnsureRenderTargetContent += HookEnsureRenderTargets;
@@ -332,7 +346,7 @@ namespace ModpackOptimizer.Systems
 
         public override void PostSetupContent()
         {
-            if (Main.dedServ)
+            if (Main.dedServ || !_heavyDetoursInstalled)
                 return;
 
             var mods = ModLoader.Mods;
@@ -643,49 +657,54 @@ namespace ModpackOptimizer.Systems
 
         public override void Unload()
         {
+            _shouldProfileCached = false;
             if (Main.dedServ)
                 return;
 
-            On_Main.CheckMonoliths -= HookCheckMonoliths;
-            On_Main.EnsureRenderTargetContent -= HookEnsureRenderTargets;
-            On_Main.RenderTiles -= HookRenderTiles;
-            On_Main.RenderTiles2 -= HookRenderTiles2;
-            On_Main.RenderWalls -= HookRenderWalls;
-            On_Main.RenderBackground -= HookRenderBackground;
-            On_Main.RenderWater -= HookRenderWater;
-            On_Main.DoDraw_Tiles_Solid -= HookTilesSolid;
-            On_Main.DoDraw_WallsAndBlacks -= HookWallsAndBlacks;
-            On_Main.DrawBackground -= HookDrawBackground;
-            On_Main.DrawBackgroundBlackFill -= HookDrawBackgroundBlackFill;
-            On_Main.DrawBlack -= HookDrawBlack;
-            On_Main.DrawWaters -= HookDrawWaters;
-            On_Main.DrawPlayers_BehindNPCs -= HookDrawPlayersBehind;
-            On_Main.DrawPlayers_AfterProjectiles -= HookDrawPlayersAfter;
-            On_Main.DrawNPCs -= HookDrawNPCs;
-            On_Main.DrawProjectiles -= HookDrawProjectiles;
-            On_Main.DrawDust -= HookDrawDust;
-            On_Main.DrawGore -= HookDrawGore;
-            On_Main.DrawItems -= HookDrawItems;
-            On_Main.DrawCachedProjs -= HookDrawCachedProjs;
-            On_Main.DoLightTiles -= HookDoLightTiles;
-            On_Main.DrawToMap -= HookDrawToMap;
-            On_Main.DrawToMap_Section -= HookDrawToMapSection;
-            On_Main.DrawBG -= HookDrawBG;
-            On_Main.DrawStarsInBackground -= HookDrawStarsInBackground;
-            On_Main.DrawSunAndMoon -= HookDrawSunAndMoon;
-            On_Main.DrawCachedNPCs -= HookDrawCachedNPCs;
-            On_Main.DrawRain -= HookDrawRain;
-            On_Main.DrawWires -= HookDrawWires;
-            On_Main.DrawPlayerChatBubbles -= HookDrawPlayerChatBubbles;
-            On_FilterManager.EndCapture -= HookEndCapture;
-            On_Main.DrawInterface -= HookDrawInterface;
-            On_Projectile.Update -= HookProjectileUpdate;
-            On_NPC.UpdateNPC -= HookNpcUpdate;
-            On_Netplay.UpdateInMainThread -= HookNetplayUpdate;
-            On_MessageBuffer.GetData -= HookMessageBufferGetData;
-            On_WorldGen.UpdateWorld -= HookUpdateWorld;
-            On_Main.UpdateTime -= HookUpdateTime;
-            On_Main.UpdateUIStates -= HookUpdateUIStates;
+            if (_heavyDetoursInstalled)
+            {
+                _heavyDetoursInstalled = false;
+                On_Main.CheckMonoliths -= HookCheckMonoliths;
+                On_Main.EnsureRenderTargetContent -= HookEnsureRenderTargets;
+                On_Main.RenderTiles -= HookRenderTiles;
+                On_Main.RenderTiles2 -= HookRenderTiles2;
+                On_Main.RenderWalls -= HookRenderWalls;
+                On_Main.RenderBackground -= HookRenderBackground;
+                On_Main.RenderWater -= HookRenderWater;
+                On_Main.DoDraw_Tiles_Solid -= HookTilesSolid;
+                On_Main.DoDraw_WallsAndBlacks -= HookWallsAndBlacks;
+                On_Main.DrawBackground -= HookDrawBackground;
+                On_Main.DrawBackgroundBlackFill -= HookDrawBackgroundBlackFill;
+                On_Main.DrawBlack -= HookDrawBlack;
+                On_Main.DrawWaters -= HookDrawWaters;
+                On_Main.DrawPlayers_BehindNPCs -= HookDrawPlayersBehind;
+                On_Main.DrawPlayers_AfterProjectiles -= HookDrawPlayersAfter;
+                On_Main.DrawNPCs -= HookDrawNPCs;
+                On_Main.DrawProjectiles -= HookDrawProjectiles;
+                On_Main.DrawDust -= HookDrawDust;
+                On_Main.DrawGore -= HookDrawGore;
+                On_Main.DrawItems -= HookDrawItems;
+                On_Main.DrawCachedProjs -= HookDrawCachedProjs;
+                On_Main.DoLightTiles -= HookDoLightTiles;
+                On_Main.DrawToMap -= HookDrawToMap;
+                On_Main.DrawToMap_Section -= HookDrawToMapSection;
+                On_Main.DrawBG -= HookDrawBG;
+                On_Main.DrawStarsInBackground -= HookDrawStarsInBackground;
+                On_Main.DrawSunAndMoon -= HookDrawSunAndMoon;
+                On_Main.DrawCachedNPCs -= HookDrawCachedNPCs;
+                On_Main.DrawRain -= HookDrawRain;
+                On_Main.DrawWires -= HookDrawWires;
+                On_Main.DrawPlayerChatBubbles -= HookDrawPlayerChatBubbles;
+                On_FilterManager.EndCapture -= HookEndCapture;
+                On_Main.DrawInterface -= HookDrawInterface;
+                On_Projectile.Update -= HookProjectileUpdate;
+                On_NPC.UpdateNPC -= HookNpcUpdate;
+                On_Netplay.UpdateInMainThread -= HookNetplayUpdate;
+                On_MessageBuffer.GetData -= HookMessageBufferGetData;
+                On_WorldGen.UpdateWorld -= HookUpdateWorld;
+                On_Main.UpdateTime -= HookUpdateTime;
+                On_Main.UpdateUIStates -= HookUpdateUIStates;
+            }
 
             _sysToModIdx.Clear();
             _sysToSysIdx.Clear();

@@ -103,6 +103,8 @@ namespace ModpackOptimizer.Systems
         public static int LastFrameParallelCalls { get; private set; }
         public static int TotalWorkerThreads => _poolReady ? WorkerCount : 0;
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Load()
         {
             if (Main.dedServ)

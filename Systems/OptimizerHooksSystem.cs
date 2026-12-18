@@ -14,14 +14,10 @@ namespace ModpackOptimizer.Systems
         public static long CulledLightsTotal;
         public static long CulledDustsTotal;
         public static long CulledGoreTotal;
-        public static long SkippedRecipeScansTotal;
         public static long CulledCombatTextsTotal;
         public static bool MultiCoreParallelActive;
 
         public static int ActiveDustEstimate;
-        private static bool _recipesDirty;
-        private static bool _wasInventoryOpen;
-        private static uint _lastFindRecipesTick = uint.MaxValue;
         private static ulong _rngState = 0x9E3779B97F4A7C15UL;
 
         // Cached per-tick config flags to eliminate repeated config property lookups in hot hooks
@@ -29,7 +25,6 @@ namespace ModpackOptimizer.Systems
         private static bool _cullDust = true;
         private static int _dustSoftCap = 1200;
         private static bool _cullGore = true;
-        private static bool _throttleRecipes = true;
         private static int _combatTextSoftCap = 50;
 
         // Cached per-tick screen culling bounds (world pixels / tile indices)
@@ -47,21 +42,23 @@ namespace ModpackOptimizer.Systems
         private static int _cullBottomTile;
         private static bool _boundsValid;
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Load()
         {
+            if (Main.dedServ)
+                return;
+
             On_Lighting.AddLight_int_int_float_float_float += Hook_AddLight_Int;
             On_Lighting.AddLight_Vector2_float_float_float += Hook_AddLight_Vec3;
             On_Lighting.AddLight_Vector2_Vector3 += Hook_AddLight_Vector3;
             On_Dust.NewDust += Hook_NewDust;
             On_Gore.NewGore_IEntitySource_Vector2_Vector2_int_float += Hook_NewGore;
-            On_Recipe.FindRecipes += Hook_FindRecipes;
             On_CombatText.NewText_Rectangle_Color_string_bool_bool += Hook_NewCombatText;
 
             SyncCachedConfig();
 
-            bool shouldBoost = Main.dedServ
-                ? (ServerOptimizerConfig.Instance?.EnableServerTickStability ?? true)
-                : (OptimizerConfig.Instance?.BoostMainThreadPriority ?? true);
+            bool shouldBoost = OptimizerConfig.Instance?.BoostMainThreadPriority ?? true;
             if (shouldBoost)
             {
                 try
@@ -78,18 +75,17 @@ namespace ModpackOptimizer.Systems
 
         public override void Unload()
         {
+            if (Main.dedServ)
+                return;
+
             On_Lighting.AddLight_int_int_float_float_float -= Hook_AddLight_Int;
             On_Lighting.AddLight_Vector2_float_float_float -= Hook_AddLight_Vec3;
             On_Lighting.AddLight_Vector2_Vector3 -= Hook_AddLight_Vector3;
             On_Dust.NewDust -= Hook_NewDust;
             On_Gore.NewGore_IEntitySource_Vector2_Vector2_int_float -= Hook_NewGore;
-            On_Recipe.FindRecipes -= Hook_FindRecipes;
             On_CombatText.NewText_Rectangle_Color_string_bool_bool -= Hook_NewCombatText;
 
             _boundsValid = false;
-            _recipesDirty = false;
-            _wasInventoryOpen = false;
-            _lastFindRecipesTick = uint.MaxValue;
         }
 
         private static void SyncCachedConfig()
@@ -102,18 +98,18 @@ namespace ModpackOptimizer.Systems
             _cullDust = cfg.EnableOffscreenDustCulling;
             _dustSoftCap = cfg.DustSoftCap;
             _cullGore = cfg.EnableOffscreenGoreCulling;
-            _throttleRecipes = cfg.EnableRecipeFindThrottle;
             _combatTextSoftCap = cfg.CombatTextSoftCap;
         }
 
         public override void PreUpdateEntities()
         {
+            if (Main.dedServ)
+                return;
+
             SyncCachedConfig();
             UpdateScreenBounds();
 
-            bool forceMultiCore = Main.dedServ
-                ? (ServerOptimizerConfig.Instance?.EnableServerTickStability ?? true)
-                : (OptimizerConfig.Instance?.ForceMultiCoreLightBlur ?? true);
+            bool forceMultiCore = OptimizerConfig.Instance?.ForceMultiCoreLightBlur ?? true;
             if (forceMultiCore)
             {
                 if (FastParallel.ForceTasksOnCallingThread)
@@ -175,14 +171,10 @@ namespace ModpackOptimizer.Systems
 
         public override void PostUpdateEverything()
         {
-            UpdateScreenBounds();
+            if (Main.dedServ)
+                return;
 
-            if (!Main.dedServ && Main.playerInventory && !_wasInventoryOpen && _recipesDirty)
-            {
-                _recipesDirty = false;
-                Recipe.FindRecipes(false);
-            }
-            _wasInventoryOpen = Main.playerInventory;
+            UpdateScreenBounds();
         }
 
         private static void UpdateScreenBounds()
@@ -305,31 +297,6 @@ namespace ModpackOptimizer.Systems
                 }
             }
             return orig(source, Position, Velocity, Type, Scale);
-        }
-
-        private static void Hook_FindRecipes(On_Recipe.orig_FindRecipes orig, bool canDelayCheck)
-        {
-            if (!Main.dedServ && !Main.gameMenu && _throttleRecipes)
-            {
-                // If inventory is closed, defer recipe scanning until inventory opens
-                if (!Main.playerInventory)
-                {
-                    _recipesDirty = true;
-                    SkippedRecipeScansTotal++;
-                    return;
-                }
-
-                // Deduplicate multiple FindRecipes calls within the same game tick
-                if (Main.GameUpdateCount == _lastFindRecipesTick)
-                {
-                    SkippedRecipeScansTotal++;
-                    return;
-                }
-
-                _lastFindRecipesTick = Main.GameUpdateCount;
-                _recipesDirty = false;
-            }
-            orig(canDelayCheck);
         }
 
         private static int Hook_NewCombatText(On_CombatText.orig_NewText_Rectangle_Color_string_bool_bool orig, Rectangle location, Color color, string text, bool dramatic, bool dot)

@@ -137,6 +137,8 @@ namespace ModpackOptimizer.Systems
         private static uint _lastCacheClearTick;
         private static bool _inOptimizedCall;
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Load()
         {
             if (Main.dedServ)

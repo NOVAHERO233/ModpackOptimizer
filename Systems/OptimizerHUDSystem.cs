@@ -49,6 +49,8 @@ namespace ModpackOptimizer.Systems
                 _smoothedFrameMs = _smoothedFrameMs * 0.9 + dtMs * 0.1;
         }
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Unload()
         {
             IsHudCurrentlyVisible = false;
@@ -61,10 +63,11 @@ namespace ModpackOptimizer.Systems
 
         public override void PostUpdateEverything()
         {
-            // Smart GC Pacing: reduce GC stutter spikes during active boss fights (both client & dedicated server)
-            bool enableGcPacing = Main.dedServ
-                ? (ServerOptimizerConfig.Instance?.EnableServerTickStability ?? true)
-                : (OptimizerConfig.Instance?.EnableSmartGCPacing ?? true);
+            if (Main.dedServ)
+                return;
+
+            // Smart GC Pacing: reduce GC stutter spikes during active boss fights
+            bool enableGcPacing = OptimizerConfig.Instance?.EnableSmartGCPacing ?? true;
             bool bossActive = !Main.gameMenu && Main.CurrentFrameFlags.AnyActiveBossNPC;
 
             if (enableGcPacing && bossActive)
@@ -180,7 +183,7 @@ namespace ModpackOptimizer.Systems
                 _hudSb.Append($"FPS: {fps:F0} ({_smoothedFrameMs:F1}ms) | Upd: {MultiCoreRenderSystem.SmoothedUpdateMs:F2}ms [Plr:{FrameProfilerSystem.SmoothedPlrMs:F1} NPC:{FrameProfilerSystem.SmoothedNpcMs:F1} Prj:{FrameProfilerSystem.SmoothedProjMs:F1} Dst:{FrameProfilerSystem.SmoothedDustMs:F1} Sys:{FrameProfilerSystem.SmoothedSysMs:F1}]\n");
                 _hudSb.Append($"Drw: {MultiCoreRenderSystem.SmoothedDrawMs:F2}ms [Mon:{FrameProfilerSystem.SmoothedDrawMonolithsMs:F1} RT:{FrameProfilerSystem.SmoothedDrawRenderTargetsMs:F1} Til:{FrameProfilerSystem.SmoothedDrawTilesMs:F1} BG:{FrameProfilerSystem.SmoothedDrawBgMs:F1} Plr:{FrameProfilerSystem.SmoothedDrawPlayersMs:F1} NPC:{FrameProfilerSystem.SmoothedDrawNpcMs:F1} Prj:{FrameProfilerSystem.SmoothedDrawProjMs:F1} Dst:{FrameProfilerSystem.SmoothedDrawDustMs:F1} FX:{FrameProfilerSystem.SmoothedPostFxMs:F1} UI:{FrameProfilerSystem.SmoothedUiMs:F1} Oth:{FrameProfilerSystem.SmoothedDrawOtherMs:F1}]\n");
                 _hudSb.Append($"Mem: {memMb}MB | Alloc: {FrameProfilerSystem.MainThreadAllocMbPerSec:F1}MB/s | GC(0/1/2): {FrameProfilerSystem.Gen0Delta10s}/{FrameProfilerSystem.Gen1Delta10s}/{FrameProfilerSystem.Gen2Delta10s} | SavedPass/s: {MultiCoreRenderSystem.SavedRtPassesPerSec}\n");
-                _hudSb.Append($"Dust: {OptimizerHooksSystem.ActiveDustEstimate}/{Main.maxDust} | Proj: {_activeProjCount}/{Main.maxProjectiles} | NPC: {_activeNpcCount}/{Main.maxNPCs} | Culled(L/D/G/T/R): {OptimizerHooksSystem.CulledLightsTotal}/{OptimizerHooksSystem.CulledDustsTotal}/{OptimizerHooksSystem.CulledGoreTotal}/{OptimizerHooksSystem.CulledCombatTextsTotal}/{OptimizerHooksSystem.SkippedRecipeScansTotal}");
+                _hudSb.Append($"Dust: {OptimizerHooksSystem.ActiveDustEstimate}/{Main.maxDust} | Proj: {_activeProjCount}/{Main.maxProjectiles} | NPC: {_activeNpcCount}/{Main.maxNPCs} | Culled(L/D/G/T): {OptimizerHooksSystem.CulledLightsTotal}/{OptimizerHooksSystem.CulledDustsTotal}/{OptimizerHooksSystem.CulledGoreTotal}/{OptimizerHooksSystem.CulledCombatTextsTotal}");
 
                 _cachedHudText = _hudSb.ToString();
                 _cachedHudSize = font.MeasureString(_cachedHudText) * _hudScale;

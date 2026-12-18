@@ -12,6 +12,7 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.Graphics;
 using Terraria.Graphics.Renderers;
+using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 
@@ -72,10 +73,8 @@ namespace ModpackOptimizer.Systems
         private static bool _hasRunLightTiles;
         private static Vector2 _lastLightTilesCamPos;
 
-        // Zero-alloc reusable collections for Main.DrawInterface & PotionOfReturnRenderer
-        private static readonly List<GameInterfaceLayer> _reusableInterfaceLayers = new List<GameInterfaceLayer>(96);
+        // Zero-alloc reusable collection for PotionOfReturnRenderer
         private static readonly List<Player> _potionReturnScratch = new List<Player>(4);
-        private static bool _inDrawInterface;
 
         // Per-frame timing & saved-pass telemetry
         private static readonly Stopwatch _updateSw = new Stopwatch();
@@ -94,6 +93,8 @@ namespace ModpackOptimizer.Systems
         public static int SavedRtPassesPerSec => _savedRtPassesPerSec;
         public static bool PatchedRenderWallsDepthState { get; private set; }
 
+        public override bool IsLoadingEnabled(Mod mod) => !Main.dedServ;
+
         public override void Load()
         {
             if (Main.dedServ)
@@ -102,7 +103,6 @@ namespace ModpackOptimizer.Systems
             _lastRateTimestamp = Stopwatch.GetTimestamp();
 
             IL_Main.RenderWalls += PatchRenderWallsDepthState;
-            IL_Main.DrawInterface += PatchDrawInterfaceReuseList;
             IL_Main.DrawPlayers_BehindNPCs += PatchDrawPlayersLinq;
             IL_Main.DrawPlayers_AfterProjectiles += PatchDrawPlayersLinq;
 
@@ -111,11 +111,11 @@ namespace ModpackOptimizer.Systems
             On_Main.RenderTiles2 += HookRenderTiles2;
             On_Main.RenderBackground += HookRenderBackground;
             On_Main.RenderWater += HookRenderWater;
-            On_Main.DrawInterface += HookDrawInterfaceGuard;
             On_Lighting.LightTiles += HookLightTiles;
             On_WorldSections.GetNextMapDraw += HookGetNextMapDraw;
             On_WorldGen.SquareTileFrame += HookSquareTileFrame;
             On_WorldGen.SquareWallFrame += HookSquareWallFrame;
+            On_MessageBuffer.GetData += HookMessageBufferTileInvalidation;
             On_Main.DoUpdate += HookDoUpdate;
             On_Main.DoDraw += HookDoDraw;
         }
@@ -126,7 +126,6 @@ namespace ModpackOptimizer.Systems
                 return;
 
             IL_Main.RenderWalls -= PatchRenderWallsDepthState;
-            IL_Main.DrawInterface -= PatchDrawInterfaceReuseList;
             IL_Main.DrawPlayers_BehindNPCs -= PatchDrawPlayersLinq;
             IL_Main.DrawPlayers_AfterProjectiles -= PatchDrawPlayersLinq;
 
@@ -135,17 +134,15 @@ namespace ModpackOptimizer.Systems
             On_Main.RenderTiles2 -= HookRenderTiles2;
             On_Main.RenderBackground -= HookRenderBackground;
             On_Main.RenderWater -= HookRenderWater;
-            On_Main.DrawInterface -= HookDrawInterfaceGuard;
             On_Lighting.LightTiles -= HookLightTiles;
             On_WorldSections.GetNextMapDraw -= HookGetNextMapDraw;
             On_WorldGen.SquareTileFrame -= HookSquareTileFrame;
             On_WorldGen.SquareWallFrame -= HookSquareWallFrame;
+            On_MessageBuffer.GetData -= HookMessageBufferTileInvalidation;
             On_Main.DoUpdate -= HookDoUpdate;
             On_Main.DoDraw -= HookDoDraw;
 
-            _reusableInterfaceLayers.Clear();
             _potionReturnScratch.Clear();
-            _inDrawInterface = false;
             _inDoDraw = false;
             _hasRunLightTiles = false;
 
@@ -216,50 +213,22 @@ namespace ModpackOptimizer.Systems
             }
         }
 
-        private static List<GameInterfaceLayer> GetReusableInterfaceLayers(List<GameInterfaceLayer> source)
+        private static void HookMessageBufferTileInvalidation(On_MessageBuffer.orig_GetData orig, MessageBuffer self, int start, int length, out int messageType)
         {
-            OptimizerConfig cfg = OptimizerConfig.Instance;
-            if ((cfg != null && !cfg.EnableZeroAllocEngineHooks) || _inDrawInterface)
-                return new List<GameInterfaceLayer>(source);
-
-            _inDrawInterface = true;
-            _reusableInterfaceLayers.Clear();
-            _reusableInterfaceLayers.AddRange(source);
-            return _reusableInterfaceLayers;
-        }
-
-        private static void PatchDrawInterfaceReuseList(ILContext il)
-        {
-            try
+            orig(self, start, length, out messageType);
+            if (!Main.dedServ && !Main.gameMenu)
             {
-                FieldInfo layersField = typeof(Main).GetField("_gameInterfaceLayers", BindingFlags.Instance | BindingFlags.NonPublic);
-                ConstructorInfo listCtor = typeof(List<GameInterfaceLayer>).GetConstructor(new[] { typeof(IEnumerable<GameInterfaceLayer>) });
-                MethodInfo replacement = typeof(MultiCoreRenderSystem).GetMethod(nameof(GetReusableInterfaceLayers), BindingFlags.Static | BindingFlags.NonPublic);
-                if (layersField == null || listCtor == null || replacement == null)
-                    return;
-
-                var c = new ILCursor(il);
-                if (c.TryGotoNext(MoveType.Before,
-                    i => i.MatchLdfld(layersField),
-                    i => i.MatchNewobj(listCtor)))
+                switch (messageType)
                 {
-                    c.Index++; // Point at newobj List<GameInterfaceLayer>(...)
-                    c.Next.OpCode = OpCodes.Call;
-                    c.Next.Operand = il.Import(replacement);
+                    case MessageID.TileSection:
+                    case MessageID.TileManipulation:
+                    case MessageID.TileSquare:
+                    case MessageID.LiquidUpdate:
+                    case MessageID.PaintTile:
+                    case MessageID.PaintWall:
+                        InvalidateAllTargets();
+                        break;
                 }
-            }
-            catch { }
-        }
-
-        private static void HookDrawInterfaceGuard(On_Main.orig_DrawInterface orig, Main self, GameTime gameTime)
-        {
-            try
-            {
-                orig(self, gameTime);
-            }
-            finally
-            {
-                _inDrawInterface = false;
             }
         }
 
@@ -406,7 +375,12 @@ namespace ModpackOptimizer.Systems
             int maxSkipsWhenIdle)
         {
             OptimizerConfig cfg = OptimizerConfig.Instance;
-            if (cfg == null || !cfg.EnableRenderTargetThrottling)
+            if (cfg == null)
+                return false;
+
+            bool allowPartialSkip = cfg.EnablePartialFrameRenderCaching;
+            bool allowThrottle = cfg.EnableRenderTargetThrottling;
+            if (!allowPartialSkip && !allowThrottle)
                 return false;
 
             if (Main.gameMenu || Main.drawToScreen || Main.LightingEveryFrame)
@@ -428,11 +402,14 @@ namespace ModpackOptimizer.Systems
 
             // On HighFPSSupport interpolated partial frames (no simulation tick occurred),
             // never redundantly rebuild static world/wall/water/background RTs.
-            if (cfg.EnablePartialFrameRenderCaching && _inDoDraw && _isSameTickDrawFrame && !_renderNowThisFrame)
+            if (allowPartialSkip && _inDoDraw && _isSameTickDrawFrame && !_renderNowThisFrame)
             {
                 _savedRtPassesAccum++;
                 return true;
             }
+
+            if (!allowThrottle)
+                return false;
 
             int cap = distSq < 9f ? maxSkipsWhenIdle : maxSkipsWhenMoving;
             if (skipCount < cap)

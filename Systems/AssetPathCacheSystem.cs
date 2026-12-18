@@ -36,8 +36,13 @@ namespace ModpackOptimizer.Systems
         private static readonly ConcurrentDictionary<string, string> _cleanCache =
             new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
 
+        public override bool IsLoadingEnabled(Mod mod) => !Terraria.Main.dedServ;
+
         public override void Load()
         {
+            if (Terraria.Main.dedServ)
+                return;
+
             const BindingFlags AnyPubStatic = BindingFlags.Public | BindingFlags.Static;
 
             MethodInfo splitMi = typeof(ModContent).GetMethod(
